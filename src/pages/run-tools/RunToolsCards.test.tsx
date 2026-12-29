@@ -59,12 +59,12 @@ describe('RunToolsCards', () => {
     const tryModels = vi.spyOn(sampleCostBackend, 'tryCheaperModels')
     renderTools('maps-leads-0900', 'maps-leads', 'done')
     await userEvent.click(await screen.findByRole('button', { name: 'See which cheaper models to try' }))
-    expect(await screen.findByText('gpt-4o-mini: could save about Rp 330 per run')).toBeInTheDocument()
+    expect(await screen.findByText('gpt-6-luna: could save about Rp 330 per run')).toBeInTheDocument()
     expect(screen.getByText(/gpt-5.4-nano. Left out: over the limit of the test/)).toBeInTheDocument()
 
     await userEvent.click(screen.getByRole('button', { name: 'Try them on this run' }))
     const spend = await screen.findByRole('dialog', { name: 'Try cheaper models?' })
-    expect(within(spend).getByText(/run this recorded run again on gpt-4o-mini, gpt-5.4-mini, once for each model/)).toBeInTheDocument()
+    expect(within(spend).getByText(/run this recorded run again on gpt-6-luna, gpt-5.4-mini, once for each model/)).toBeInTheDocument()
     expect(within(spend).getByText(/The instructions and the data of the run go to OpenAI for this/)).toBeInTheDocument()
     expect(within(spend).getByText(/Only the AI model is really called\. All other steps use what the recorded run got, so no step sends or saves anything, also not a helper agent\. Notes in the agent’s memory are read as they are now/)).toBeInTheDocument()
     expect(within(spend).getByText(/It uses your AI credit, key or account\. By our estimate it costs about Rp 40 at most\. The agent itself is not changed\./)).toBeInTheDocument()
@@ -77,14 +77,14 @@ describe('RunToolsCards', () => {
     expect(tryModels).not.toHaveBeenCalled()
     await userEvent.click(within(spend).getByRole('button', { name: 'I agree, try them' }))
 
-    expect(await screen.findByText('Move “write_message” from gpt-5.4 to gpt-4o-mini')).toBeInTheDocument()
+    expect(await screen.findByText('Move “write_message” from gpt-5.4 to gpt-6-luna')).toBeInTheDocument()
     expect(screen.getByText('Keep “search_summary” on gpt-5.4')).toBeInTheDocument()
-    expect(tryModels).toHaveBeenCalledWith('maps-leads-0900', ['gpt-4o-mini', 'gpt-5.4-mini'], true)
+    expect(tryModels).toHaveBeenCalledWith('maps-leads-0900', ['gpt-6-luna', 'gpt-5.4-mini'], true)
     await userEvent.click(screen.getByRole('button', { name: 'Use this model' }))
     expect(apply).not.toHaveBeenCalled()
     await userEvent.click(within(await screen.findByRole('dialog', { name: 'Change the agent?' })).getByRole('button', { name: 'Change the agent' }))
     expect(await screen.findByText(/The agent now uses the cheaper model/)).toBeInTheDocument()
-    expect(apply).toHaveBeenCalledWith('maps-leads', [{ step: 'write_message', provider: 'openai', model: 'gpt-4o-mini' }])
+    expect(apply).toHaveBeenCalledWith('maps-leads', [{ step: 'write_message', provider: 'openai', model: 'gpt-6-luna' }])
   })
 
   it('says what finding the models sends before the click, and cancelling the question sends and runs nothing', async () => {

@@ -519,7 +519,7 @@ pub(crate) async fn stoppable_revision_with_history(
 /// `MissingCredentials` when no provider is configured; `Model` when the
 /// default provider has no client in the registry.
 fn resolve_builder_model(db: &Database, credentials: &CredentialStore) -> AppResult<BuilderModel> {
-    let choice = credentials::default_model(credentials, db)?;
+    let choice = credentials::working_default_model(credentials, db, crate::model_lifecycle::today())?;
     let registry = credentials::build_model_registry(credentials, db)?;
     let provider_name = provider_name(choice.provider);
     let model = registry
@@ -1881,6 +1881,8 @@ async fn draft_keeping_last(
         // The router chooses the model of `graphrt-auto`: a temperature it may refuse is left out.
         let flow_yaml = build_modes::name_the_chatbot_model(flow_yaml);
         let flow_yaml = router_params::drop_temperature_for_router_choice(flow_yaml);
+        // Each step keeps only settings its model takes (`model_rules`), as saving does too.
+        let flow_yaml = crate::agent_graph::model_fit::fit_document(&flow_yaml).0;
         // A model step that reads a guessed path into a response gets the whole response instead.
         let flow_yaml = whole_response::read_whole_responses(flow_yaml);
         // A template map written as a text (`map: |`) is a map: an object, as the guide says, checked against the deck.

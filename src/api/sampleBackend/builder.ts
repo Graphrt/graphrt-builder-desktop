@@ -2,7 +2,8 @@ import { BackendError } from '../client'
 import type { TestRunMode, TestRunReport } from '../testRunTypes'
 import type { Agent, BuilderMessage, BuildModes, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, DraftPreview, FileRoleSuggestion, FlowStep, FlowSummary, RequestOrigin, RevisionResult } from '../types'
 import { isSampleProviderConfigured, readSampleDefaultModel } from './credentials'
-import { listStoredBuilderMessages, readCurrentSteps, readStoredAgent, resetSampleAgentStore, saveNewVersion, summarizeStoredAgent } from './sampleAgentStore'
+import { listStoredBuilderMessages, readCurrentSteps, readStoredAgent, resetSampleAgentStore, saveNewVersion, summarizeStoredAgent, setModelOfCurrentSteps } from './sampleAgentStore'
+import { sampleWorkingModel } from './modelLifecycle'
 import { reviseWithSampleHistory } from './sampleBuilderHistory'
 import { planSampleRevision, type SampleRevisionPlan } from './sampleRevision'
 import { inspectSampleAttachments } from './sampleChatFiles'
@@ -122,7 +123,11 @@ async function buildSampleAgent(request: BuildRequest, onProgress: (progress: Bu
   for (const progress of sampleBuildStages) {
     await reportStage(progress, sampleBuildDrafts[progress.stage], timing, onProgress)
   }
-  return readStoredAgent(request.kind === 'chatbot' ? sampleBuiltChatbotId : sampleBuiltAgentId)
+  const agentId = request.kind === 'chatbot' ? sampleBuiltChatbotId : sampleBuiltAgentId
+  // The preview writes OpenAI steps: they get the builder's model, as the desktop builder does.
+  const defaultModel = readSampleDefaultModel()
+  if (defaultModel.provider === 'openai') setModelOfCurrentSteps(agentId, sampleWorkingModel(defaultModel.provider, defaultModel.name))
+  return readStoredAgent(agentId)
 }
 
 function joinTitles(titles: string[]): string {

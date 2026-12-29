@@ -223,6 +223,8 @@ pub struct RunManager {
     approval_wakeup: Arc<tokio::sync::Notify>,
     /// Where recordings of runs are kept; `None` records and replays nothing (some tests).
     recordings: Option<Arc<RecordingStore>>,
+    /// Today, for the closing dates of models (`crate::model_lifecycle::today`).
+    today: fn() -> chrono::NaiveDate,
 }
 
 fn already_finished(run_id: &str, status: RunStatus) -> AppError {
@@ -241,6 +243,7 @@ impl RunManager {
             chunk_buffer_limits: ChunkBufferLimits::default(),
             approval_wakeup: Arc::new(tokio::sync::Notify::new()),
             recordings: None,
+            today: crate::model_lifecycle::today,
         }
     }
 
@@ -274,6 +277,12 @@ impl RunManager {
     /// The provider-key check in `start_run` / `resume_run` still applies.
     pub fn with_model_registry_source(mut self, model_source: Arc<dyn ModelRegistrySource>) -> Self {
         self.model_source = model_source;
+        self
+    }
+
+    /// Replaces the day the closing dates of models are compared with (tests set it).
+    pub fn with_today(mut self, today: fn() -> chrono::NaiveDate) -> Self {
+        self.today = today;
         self
     }
 
@@ -900,6 +909,7 @@ impl RunManager {
             pause_settings: pause_context.settings,
             carried_deadlines: pause_context.carried_deadlines,
             approval_wakeup: self.approval_wakeup.clone(),
+            today: self.today,
         }
     }
 

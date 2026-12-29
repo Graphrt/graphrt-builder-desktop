@@ -19,11 +19,13 @@
 pub mod abilities;
 pub mod auto_approve;
 pub mod change_approvals;
+pub mod closing_models;
 mod document;
 pub mod effect_approvals;
 pub mod learning;
 pub mod library;
 pub mod model;
+pub mod model_fit;
 pub mod node_models;
 mod ports;
 pub mod skills;

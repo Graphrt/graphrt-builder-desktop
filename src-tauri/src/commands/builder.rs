@@ -111,7 +111,7 @@ pub async fn list_build_modes(state: State<'_, AppState>) -> AppResult<BuildMode
     let nothing = BuildModes { default: config.default.clone(), modes: Vec::new() };
     let (credentials, db) = (state.credentials.clone(), state.db.clone());
     let router = tokio::task::spawn_blocking(move || -> AppResult<_> {
-        let choice = crate::credentials::default_model(&credentials, &db)?;
+        let choice = crate::credentials::working_default_model(&credentials, &db, crate::model_lifecycle::today())?;
         if choice.provider != crate::credentials::ModelProvider::Graphrt {
             return Ok(None);
         }
@@ -240,7 +240,8 @@ pub async fn inspect_builder_attachments(
     attachments: ChatAttachments,
     already_attached: usize,
 ) -> AppResult<Vec<ChatFileOutcome>> {
-    let choice = crate::credentials::default_model(&state.credentials, &state.db)?;
+    let choice =
+        crate::credentials::working_default_model(&state.credentials, &state.db, crate::model_lifecycle::today())?;
     Ok(chat_files::inspect(&attachments, already_attached, &choice).await)
 }
 

@@ -289,7 +289,7 @@ pub fn proposer_for(
     db: &crate::storage::Database,
     credentials: &crate::credentials::CredentialStore,
 ) -> AppResult<Arc<dyn Proposer>> {
-    let choice = crate::credentials::default_model(credentials, db)?;
+    let choice = crate::credentials::working_default_model(credentials, db, crate::model_lifecycle::today())?;
     let registry = runs.chat_registry()?;
     let chat = registry.get(choice.provider.registry_name()).map_err(|error| AppError::Model(error.to_string()))?;
     let text_model = graphrt_llm::text_model::ChatTextModel::new(chat, choice.name);

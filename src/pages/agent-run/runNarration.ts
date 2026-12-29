@@ -1,5 +1,5 @@
 import type { GraphrtEvent, RunEventRecord } from '@/api/types'
-import { pluginNameFromNodeType } from '@/lib/errorHelp'
+import { pluginNameFromNodeType, readClosedModel, type ClosedModelFailure } from '@/lib/errorHelp'
 import { describeChosenAction, readChosenActionId, readPauseActionTitles } from './approvalAnswers'
 import { humanizeRunError } from './runErrorText'
 import { isHelperFrame } from './runAbilityEvents'
@@ -30,6 +30,8 @@ export interface NarrationLine {
   errorType: string | null
   /** The plugin the failing step belongs to, for the button that fixes it. */
   pluginName: string | null
+  /** The vendor shut the failing step's model down (`closed_model`): which model and what to switch to. */
+  closedModel?: ClosedModelFailure | null
 }
 
 interface StepInfo {
@@ -45,6 +47,7 @@ interface FailureNote {
   itemTitle: string | null
   errorType: string | null
   pluginName: string | null
+  closedModel: ClosedModelFailure | null
 }
 
 /** Mutable state while the events are read in order. */
@@ -122,9 +125,10 @@ function answerPause(state: NarrationState, nodeId: string, frame: string, event
 function recordFailure(state: NarrationState, step: StepInfo, event: GraphrtEvent, itemTitle: string | null) {
   const errorType = readString(event, 'error_type')
   const pluginName = pluginNameFromNodeType(step.template.nodeType)
-  const humanized = humanizeRunError(readString(event, 'error') ?? messages().agentRun.thisStepFailed, step.template.detail ?? null, errorType)
-  if (!state.firstFailure && event.handled !== true) state.firstFailure = { label: step.template.label, summary: humanized.summary, raw: humanized.raw, itemTitle, errorType, pluginName }
-  return { ...humanized, errorType, pluginName }
+  const closedModel = readClosedModel(event.closed_model)
+  const humanized = humanizeRunError(readString(event, 'error') ?? messages().agentRun.thisStepFailed, step.template.detail ?? null, errorType, closedModel)
+  if (!state.firstFailure && event.handled !== true) state.firstFailure = { label: step.template.label, summary: humanized.summary, raw: humanized.raw, itemTitle, errorType, pluginName, closedModel }
+  return { ...humanized, errorType, pluginName, closedModel }
 }
 
 /** A step event inside an iteration item: updates that item's line. */
@@ -135,7 +139,7 @@ function handleItemStepEvent(state: NarrationState, step: StepInfo, event: Graph
   if (event.type === 'node_failed') {
     const humanized = recordFailure(state, step, event, itemTitle)
     const text = event.handled === true ? messages().agentRun.itemStepFailedWith(itemTitle, label, humanized.summary) : messages().agentRun.itemStepFailed(itemTitle, label)
-    const failureDetails = event.handled === true ? { rawError: humanized.raw, errorType: humanized.errorType, pluginName: humanized.pluginName } : {}
+    const failureDetails = event.handled === true ? { rawError: humanized.raw, errorType: humanized.errorType, pluginName: humanized.pluginName, closedModel: humanized.closedModel } : {}
     setLine(state, itemKey, text, { tone: 'danger', ...failureDetails })
     return
   }
@@ -163,7 +167,7 @@ function handleTopLevelStepEvent(state: NarrationState, step: StepInfo, event: G
   else if (event.type === 'node_failed') {
     const humanized = recordFailure(state, step, event, null)
     if (event.handled === true) {
-      setLine(state, stepKey, messages().agentRun.stepFailedWith(label, humanized.summary), { tone: 'danger', rawError: humanized.raw, errorType: humanized.errorType, pluginName: humanized.pluginName })
+      setLine(state, stepKey, messages().agentRun.stepFailedWith(label, humanized.summary), { tone: 'danger', rawError: humanized.raw, errorType: humanized.errorType, pluginName: humanized.pluginName, closedModel: humanized.closedModel })
     }
     else state.lines.delete(stepKey)
   }
@@ -268,15 +272,16 @@ function handleNodeEvent(state: NarrationState, record: RunEventRecord, step: St
   else handleTopLevelStepEvent(state, step, event, frame)
 }
 
-function describeRunFailure(state: NarrationState, event: GraphrtEvent): Pick<NarrationLine, 'text' | 'rawError' | 'errorType' | 'pluginName'> {
+function describeRunFailure(state: NarrationState, event: GraphrtEvent): Pick<NarrationLine, 'text' | 'rawError' | 'errorType' | 'pluginName' | 'closedModel'> {
   const failure = state.firstFailure
   if (failure) {
     const where = failure.itemTitle ? `${failure.label} (${failure.itemTitle})` : failure.label
-    return { text: messages().agentRun.failedAt(where, failure.summary), rawError: failure.raw, errorType: failure.errorType, pluginName: failure.pluginName }
+    return { text: messages().agentRun.failedAt(where, failure.summary), rawError: failure.raw, errorType: failure.errorType, pluginName: failure.pluginName, closedModel: failure.closedModel }
   }
   const errorType = readString(event, 'error_type')
-  const humanized = humanizeRunError(readString(event, 'error') ?? messages().agentRun.somethingWentWrong, null, errorType)
-  return { text: messages().agentRun.runFailedWith(humanized.summary), rawError: humanized.raw, errorType, pluginName: null }
+  const closedModel = readClosedModel(event.closed_model)
+  const humanized = humanizeRunError(readString(event, 'error') ?? messages().agentRun.somethingWentWrong, null, errorType, closedModel)
+  return { text: messages().agentRun.runFailedWith(humanized.summary), rawError: humanized.raw, errorType, pluginName: null, closedModel }
 }
 
 function measureRunMs(state: NarrationState, record: RunEventRecord): number | null {
@@ -294,7 +299,7 @@ function handleRunEvent(state: NarrationState, record: RunEventRecord): void {
     setLine(state, 'run:end', runMs === null ? messages().agentRun.finished : messages().agentRun.finishedIn(formatDurationMs(runMs)), { tone: 'ok' })
   } else if (event.type === 'run_failed') {
     const failure = describeRunFailure(state, event)
-    setLine(state, 'run:end', failure.text, { tone: 'danger', rawError: failure.rawError, errorType: failure.errorType, pluginName: failure.pluginName })
+    setLine(state, 'run:end', failure.text, { tone: 'danger', rawError: failure.rawError, errorType: failure.errorType, pluginName: failure.pluginName, closedModel: failure.closedModel })
   } else if (event.type === 'run_aborted') {
     setLine(state, 'run:end', messages().agentRun.stopped)
   } else if (event.type === 'run_paused' && ![...state.lines.values()].some((line) => line.isApprovalLink)) {

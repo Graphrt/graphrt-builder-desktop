@@ -20,6 +20,7 @@ import { SavedChatMessages } from './SavedChatMessages'
 import type { ChatExchange, LatestRevision, SentFiles } from './useAgentRevisions'
 import type { PluginSetupAnchor } from './usePluginSetupPlacement'
 import { messages } from '@/i18n'
+import { DefaultModelClosingNotice } from '@/components/models/ClosingModelNotices'
 
 const outlineButtonClassNames =
   'h-8 cursor-pointer rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-medium text-ink hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50'
@@ -207,7 +208,8 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, can
   }
 
   return (
-    <form onSubmit={handleSubmit} className="px-6 pt-4 pb-6">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-3 px-6 pt-4 pb-6">
+      <DefaultModelClosingNotice place="builder" />
       <label htmlFor="prompt" className="sr-only">
         {messages().builder.describeAChange}
       </label>

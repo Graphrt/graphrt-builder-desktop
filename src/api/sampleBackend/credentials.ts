@@ -1,3 +1,4 @@
+import modelLifecycle from '@/lib/modelLifecycle.json'
 import { BackendError } from '../client'
 import type { NewWorkflowSecret, WorkflowSecretOverview } from '../connectionTypes'
 import type { ProviderModels } from '../modelCatalogTypes'
@@ -62,6 +63,8 @@ function createInitialState(): SampleCredentialsState {
   return {
     configuredProviders: new Set<ModelProvider>(['openai']),
     ollamaBaseUrl: defaultOllamaBaseUrl,
+    // Saved before OpenAI announced its shutdown (the recommended model was gpt-4o-mini then): the preview shows
+    // what such a person sees in Connections and the builder.
     defaultModel: { provider: 'openai', name: 'gpt-4o-mini' },
     configuredSecretNames: new Set<string>(['GOOGLE_PLACES_API_KEY']),
     savedSecrets: new Map<string, SampleSavedSecret>(),
@@ -276,13 +279,8 @@ function readLocalCliProviderStatus(provider: LocalCliProvider): ProviderStatus 
   return { provider, configured: isLocalCliUsable(provider), baseUrl: null, localCli: readLocalCliStatus(provider) }
 }
 
-/** The backend's recommended model per key-based provider (`RECOMMENDED_MODELS`). */
-const recommendedKeyedModels: Partial<Record<ModelProvider, string>> = {
-  openai: 'gpt-4o-mini',
-  anthropic: 'claude-haiku-5-5',
-  gemini: 'gemini-3.8-flash',
-  deepseek: 'deepseek-chat',
-}
+/** The backend's recommended model per key-based provider (`recommended` of `src/lib/modelLifecycle.json`). */
+const recommendedKeyedModels: Partial<Record<ModelProvider, string>> = modelLifecycle.recommended
 
 /** Another usable default once the default's CLI is turned off: a keyed provider, else Ollama. */
 function pickFallbackDefaultModel(): ModelChoice {
@@ -450,7 +448,7 @@ export function isSampleWorkflowSecretConfigured(name: string): boolean {
 /** What each provider's model list looks like, for the browser preview. */
 const sampleModelIdsByProvider: Record<ModelProvider, AvailableModel[]> = {
   graphrt: [{ id: 'graphrt-auto', displayName: 'Graphrt Router Model' }],
-  openai: listedModels(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3-mini']),
+  openai: listedModels(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-6-luna']),
   anthropic: listedModels(['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']),
   gemini: listedModels(['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-pro-latest']),
   deepseek: listedModels(['deepseek-chat', 'deepseek-reasoner']),

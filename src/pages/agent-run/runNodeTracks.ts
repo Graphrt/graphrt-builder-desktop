@@ -1,4 +1,5 @@
 import type { GraphrtEvent, RunEventRecord } from '@/api/types'
+import { readClosedModel, type ClosedModelFailure } from '@/lib/errorHelp'
 import type { TestRunStepState } from '@/pages/agent-run/testRunTypes'
 import { readChosenActionId, readPauseActionTitles } from './approvalAnswers'
 import { isHelperFrame } from './runAbilityEvents'
@@ -42,6 +43,8 @@ export interface NodeExecution {
   errorMessage: string | null
   /** `error_type` of the failure: the plugin's or graphrt's error kind (`setup_required`, `timeout`…). */
   errorType: string | null
+  /** The vendor shut the step's model down (`closed_model` of the failure). */
+  closedModel: ClosedModelFailure | null
   usage: StepTokenUsage | null
   /** Display text some events carry (`detail`), e.g. from the sample run. */
   detail: string | null
@@ -80,6 +83,7 @@ function createExecution(frame: string, startedAt: string | null): NodeExecution
     inputs: undefined,
     errorMessage: null,
     errorType: null,
+    closedModel: null,
     usage: null,
     detail: null,
     progressReports: [],
@@ -152,6 +156,7 @@ function applyNodeEvent(execution: NodeExecution, record: RunEventRecord): void 
       finishExecution(execution, record, 'failed')
       execution.errorMessage = readString(event, 'error') ?? messages().agentRun.thisStepFailed
       execution.errorType = readString(event, 'error_type')
+      execution.closedModel = readClosedModel(event.closed_model)
       return
     case 'node_skipped':
       finishExecution(execution, record, 'skipped')

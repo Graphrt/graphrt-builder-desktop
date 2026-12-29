@@ -561,3 +561,20 @@ describe('BuilderPage', () => {
     })
   })
 })
+
+describe('BuilderPage on a model that is being shut down', () => {
+  beforeEach(() => {
+    resetSampleAgents()
+    resetSampleBuilder()
+    resetSampleCredentials()
+  })
+  afterEach(() => localStorage.removeItem('graphrt.sample.today'))
+
+  it('shows the agent note on Steps and the default model note in the chat', async () => {
+    localStorage.setItem('graphrt.sample.today', '2027-01-13')
+    renderBuilderPage()
+    expect(await screen.findByText('A model this agent uses is being shut down')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Switch to the suggested models' })).toBeInTheDocument()
+    expect(screen.getByText('OpenAI shuts down gpt-4o-mini on 14 January 2027')).toBeInTheDocument()
+  })
+})

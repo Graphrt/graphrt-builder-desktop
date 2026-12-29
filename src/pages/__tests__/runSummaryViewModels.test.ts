@@ -237,3 +237,11 @@ describe('a run that succeeded and did not finish all of its work', () => {
     expect(toRunRecord(run, 'Cafe offers', now).partialLine).toBeUndefined()
   })
 })
+
+describe('the run result of a step whose model was shut down', () => {
+  it('says which model, since when and what to switch to, not try again', () => {
+    const closedModel = { provider: 'openai', model: 'gpt-4o-mini', closes: '2027-01-14', replacement: 'gpt-5.4-mini' }
+    const view = buildRunResultView(buildSummary({ status: 'failed', errorMessage: 'OpenAI shut down the model gpt-4o-mini …', closedModel }))
+    expect(view.builderReply).toBe('The run did not finish: OpenAI shut down gpt-4o-mini on 14 January 2027. Open the agent and switch its steps to gpt-5.4-mini with one click, then run it again.')
+  })
+})

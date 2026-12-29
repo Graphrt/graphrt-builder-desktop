@@ -1539,7 +1539,7 @@ impl DeployService {
                 connected_api_providers.push(choice.provider);
             }
         }
-        for (provider, _) in crate::credentials::RECOMMENDED_MODELS {
+        for provider in crate::credentials::KEYED_PROVIDERS {
             if !connected_api_providers.contains(&provider)
                 && self.credentials.read_provider_key_for_deploy(provider)?.is_some()
             {
@@ -3665,7 +3665,9 @@ impl DeployService {
             } else {
                 crate::flow::agent_profile::without_step_limits(flow_yaml)
             };
-        online.flow_yaml = flow_yaml;
+        // Online there is no `model_rules::RuleFittedModel`: each step goes with only the settings its model takes,
+        // also for an agent saved before this app fitted documents on save.
+        online.flow_yaml = crate::agent_graph::model_fit::fit_document(&flow_yaml).0;
         Ok((online, left))
     }
 

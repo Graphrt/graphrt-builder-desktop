@@ -34,7 +34,7 @@ function copySteps(steps: FlowStep[]): FlowStep[] {
 }
 
 function toStoredAgent(seed: SampleAgentSeed): StoredAgent {
-  const versions = seed.versions.map((version) => ({ ...version, steps: copySteps(version.steps) }))
+  const versions = seed.versions.map((version) => ({ ...version, steps: copySteps(version.steps), models: { ...version.models } }))
   return {
     id: seed.id,
     name: seed.name,
@@ -61,7 +61,7 @@ function currentVersionOf(storedAgent: StoredAgent): SampleVersionSeed {
 }
 
 function renderVersionYaml(storedAgent: StoredAgent, version: SampleVersionSeed): string {
-  return renderSampleFlowYaml(storedAgent.name, version.steps, storedAgent.inputs)
+  return renderSampleFlowYaml(storedAgent.name, version.steps, storedAgent.inputs, version.models)
 }
 
 function toAgent(storedAgent: StoredAgent): Agent {
@@ -166,10 +166,11 @@ export function readCurrentSteps(agentId: string): FlowStep[] {
  *
  * @throws BackendError - `not_found`
  */
-export function saveNewVersion(agentId: string, steps: FlowStep[], changeSummary: string): Agent {
+export function saveNewVersion(agentId: string, steps: FlowStep[], changeSummary: string, models?: Record<string, string>): Agent {
   const storedAgent = findStoredAgent(agentId)
   const createdAt = new Date().toISOString()
-  storedAgent.versions.push({ version: currentVersionOf(storedAgent).version + 1, changeSummary, createdAt, steps: copySteps(steps) })
+  const stepModels = models ?? currentVersionOf(storedAgent).models
+  storedAgent.versions.push({ version: currentVersionOf(storedAgent).version + 1, changeSummary, createdAt, steps: copySteps(steps), models: { ...stepModels } })
   storedAgent.updatedAt = createdAt
   return toAgent(storedAgent)
 }
@@ -185,7 +186,17 @@ export function restoreStoredVersion(agentId: string, versionNumber: number): Ag
   if (!restoredVersion) throw new BackendError('not_found', `Agent ${agentId} has no version ${versionNumber}`)
   // Like the desktop backend: restoring the current steps again adds no version.
   if (renderVersionYaml(storedAgent, restoredVersion) === renderVersionYaml(storedAgent, currentVersionOf(storedAgent))) return toAgent(storedAgent)
-  return saveNewVersion(agentId, restoredVersion.steps, `Restored v${versionNumber}`)
+  return saveNewVersion(agentId, restoredVersion.steps, `Restored v${versionNumber}`, restoredVersion.models)
+}
+
+/**
+ * Moves model steps to other models as a new version (the sample of `replace_closing_models`).
+ *
+ * @throws BackendError - `not_found`
+ */
+export function replaceStoredModels(agentId: string, models: Record<string, string>, changeSummary: string): Agent {
+  const current = currentVersionOf(findStoredAgent(agentId))
+  return saveNewVersion(agentId, current.steps, changeSummary, { ...current.models, ...models })
 }
 
 let nextBuilderMessageNumber = 1
@@ -222,6 +233,18 @@ export function summarizeStoredAgent(agentId: string): FlowSummary {
  *
  * @throws BackendError - `not_found` when the agent or version does not exist
  */
+/** Gives every model step of the agent's current version `model` (a sample build uses the builder's model). */
+export function setModelOfCurrentSteps(agentId: string, model: string): void {
+  const current = currentVersionOf(findStoredAgent(agentId))
+  current.models = Object.fromEntries(current.steps.filter((flowStep) => flowStep.nodeType === 'llm').map((flowStep) => [flowStep.id, model]))
+}
+
+/** The OpenAI model per model step of a version (the steps not named use gpt-4o-mini). */
+export function readVersionModels(agentId: string, versionNumber: number): Record<string, string> {
+  const version = findStoredAgent(agentId).versions.find((candidate) => candidate.version === versionNumber)
+  return { ...version?.models }
+}
+
 export function summarizeStoredVersion(agentId: string, versionNumber: number): FlowSummary {
   const storedAgent = findStoredAgent(agentId)
   const version = storedAgent.versions.find((candidate) => candidate.version === versionNumber)

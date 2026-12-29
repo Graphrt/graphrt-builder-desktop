@@ -69,7 +69,7 @@ pub(super) fn configured() -> Option<Effort> {
 
 /// OpenAI's models that reason (the others refuse the field).
 fn openai_reasons(model: &str) -> bool {
-    ["o1", "o3", "o4", "gpt-5"].iter().any(|prefix| model.starts_with(prefix))
+    ["o1", "o3", "o4", "gpt-5", "gpt-6"].iter().any(|prefix| model.starts_with(prefix))
 }
 
 /// Claude models that take `output_config.effort`: Opus from 4.5, Sonnet from 4.6, Haiku from 5, Fable and Mythos.
@@ -97,7 +97,7 @@ fn claude_takes_effort(model: &str) -> bool {
 /// | Provider | Parameter |
 /// | --- | --- |
 /// | Graphrt Credit | `reasoning_effort`: the router tells whichever model answers, in its words |
-/// | OpenAI, Azure OpenAI | `reasoning_effort`, for the models that reason (`o1`, `o3`, `o4`, `gpt-5*`) |
+/// | OpenAI, Azure OpenAI | `reasoning_effort`, for the models that reason (`o1`, `o3`, `o4`, `gpt-5*`, `gpt-6*`) |
 /// | Anthropic | `output_config.effort`, for the models that know it |
 /// | Gemini | `thinkingConfig.thinkingLevel`, for Gemini 3 |
 /// | the others (Bedrock, DeepSeek, Ollama, the command line programs) | nothing |
@@ -123,6 +123,12 @@ pub(super) fn apply(request: ChatRequest, choice: &ModelChoice) -> ChatRequest {
 }
 
 fn with_effort(request: ChatRequest, choice: &ModelChoice, effort: Option<Effort>) -> ChatRequest {
+    // OpenAI takes tools in Chat Completions on some models (gpt-6-luna) only without reasoning.
+    if !request.tools.is_empty()
+        && crate::model_lifecycle::tools_only_without_reasoning(choice.provider.registry_name(), &choice.name)
+    {
+        return request.with_extra("reasoning_effort", json!("none"));
+    }
     match effort.and_then(|effort| param(choice, effort)) {
         Some((name, value)) => request.with_extra(name, value),
         None => request,
@@ -199,6 +205,56 @@ mod tests {
         // No effort configured: no provider is sent anything.
         assert!(sent(ModelProvider::Graphrt, "graphrt-auto", None).is_empty());
         assert!(sent(ModelProvider::Anthropic, "claude-opus-5-5", None).is_empty());
+    }
+
+    #[test]
+    fn gpt_6_luna_reasons_and_takes_tools_only_without_reasoning() {
+        assert_eq!(sent(ModelProvider::Openai, "gpt-6-luna", Some(Effort::Low))["reasoning_effort"], "low");
+        let tool = graphrt_core::tool::ToolSpec::new("lookup", "Looks something up", json!({"type": "object"}));
+        let with_tools = |name: &str, effort| {
+            let request = ChatRequest::new(name, Vec::new()).with_tools(vec![tool.clone()]);
+            with_effort(request, &choice(ModelProvider::Openai, name), effort).extra
+        };
+        assert_eq!(with_tools("gpt-6-luna", Some(Effort::Low))["reasoning_effort"], "none");
+        assert_eq!(with_tools("gpt-6-luna", None)["reasoning_effort"], "none", "OpenAI's own default refuses tools");
+        assert_eq!(
+            with_tools("gpt-5.4-mini", Some(Effort::Low))["reasoning_effort"],
+            "none",
+            "from GPT-5.4 on, tools only without reasoning"
+        );
+    }
+
+    /// The builder's request as the fake OpenAI server takes it: tools on gpt-6-luna only without reasoning.
+    #[tokio::test]
+    async fn the_fake_openai_takes_a_gpt_6_luna_request_with_tools_only_as_the_app_sends_it() {
+        use crate::conversations::channels::fake_http::{FakeResponse, FakeServer};
+        use graphrt_llm::openai::{OpenAiConfig, OpenAiModel};
+        use graphrt_llm::{ChatModel, Message};
+
+        let server = FakeServer::start(|request| {
+            let body = request.json();
+            if body["tools"].as_array().is_some_and(|tools| !tools.is_empty()) && body["reasoning_effort"] != "none" {
+                return FakeResponse::json(400, &json!({"error": {"message": "Function tools with reasoning_effort are not supported for gpt-6-luna in /v1/chat/completions.", "code": "unsupported_parameter"}}));
+            }
+            let chunk = json!({"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": "stop"}]});
+            FakeResponse::bytes(200, "text/event-stream", format!("data: {chunk}\n\ndata: [DONE]\n\n").into_bytes())
+        })
+        .await;
+        let model = OpenAiModel::new(OpenAiConfig::new(server.base_url.clone(), Some("sk-fake".into()))).unwrap();
+        let luna = choice(ModelProvider::Openai, "gpt-6-luna");
+        let tool = graphrt_core::tool::ToolSpec::new("lookup", "Looks something up", json!({"type": "object"}));
+        let asked = || ChatRequest::new("gpt-6-luna", vec![Message::user("Hi")]).with_tools(vec![tool.clone()]);
+
+        assert!(
+            model.chat(asked().with_extra("reasoning_effort", json!("low"))).await.is_err(),
+            "refused as OpenAI does"
+        );
+        assert!(model.chat(with_effort(asked(), &luna, Some(Effort::Low))).await.is_ok());
+        // Without tools the builder's own effort goes as it is.
+        let plain = with_effort(ChatRequest::new("gpt-6-luna", vec![Message::user("Hi")]), &luna, Some(Effort::Low));
+        assert!(model.chat(plain).await.is_ok());
+        let sent: Vec<_> = server.requests().iter().map(|request| request.json()["reasoning_effort"].clone()).collect();
+        assert_eq!(sent, [json!("low"), json!("none"), json!("low")]);
     }
 
     #[test]

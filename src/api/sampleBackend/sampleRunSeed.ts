@@ -157,7 +157,55 @@ function buildSeededRun(record: RunRecord, nowMs: number): SeededRun {
   return { run, events: timedEvents.map(({ atMs, event }) => ({ event, createdAt: new Date(atMs).toISOString() })) }
 }
 
+/** The run id of the sample run that failed on a model its vendor shut down. */
+export const closedModelSampleRunId = 'maps-leads-model-closed'
+
+/**
+ * A scheduled run of Maps leads whose message step failed because OpenAI shut gpt-4o-mini down, as the desktop
+ * backend stores it (`error_type: model_closed` and `closed_model`, see `engine/driver.rs`).
+ */
+function buildClosedModelRun(nowMs: number): SeededRun {
+  const startMs = nowMs - 2 * dayMs
+  const said = 'The model `gpt-4o-mini` does not exist or you do not have access to it.'
+  const error = `OpenAI shut down the model gpt-4o-mini on 14 January 2027, so this step can no longer run. Open the agent and switch its steps to gpt-5.4-mini. OpenAI said: ${said}`
+  const closedModel = { provider: 'openai', model: 'gpt-4o-mini', closes: '2027-01-14', replacement: 'gpt-5.4-mini' }
+  const timed: Array<{ atMs: number; event: GraphrtEvent }> = [
+    { atMs: startMs, event: { type: 'run_started' } },
+    { atMs: startMs + secondMs, event: { type: 'node_started', node_id: 'search_maps', title: 'Search Google Maps' } },
+    { atMs: startMs + 2 * secondMs, event: { type: 'node_succeeded', node_id: 'search_maps', title: 'Search Google Maps', detail: '15 places' } },
+    { atMs: startMs + 3 * secondMs, event: { type: 'node_started', node_id: 'write_message', title: 'Write a short message' } },
+    { atMs: startMs + 4 * secondMs, event: { type: 'node_failed', node_id: 'write_message', title: 'Write a short message', error, error_type: 'model_closed', closed_model: closedModel, handled: false } },
+    { atMs: startMs + 4 * secondMs, event: { type: 'run_failed', error, error_type: 'model_closed', closed_model: closedModel } },
+  ]
+  const run: Run = {
+    id: closedModelSampleRunId,
+    agentId: 'maps-leads',
+    agentVersion: 7,
+    trigger: 'schedule',
+    status: 'failed',
+    startedAt: new Date(startMs).toISOString(),
+    finishedAt: new Date(startMs + 4 * secondMs).toISOString(),
+    outputs: null,
+    errorMessage: error,
+    errorType: 'model_closed',
+    pauseReasons: null,
+  }
+  return { run, events: timed.map(({ atMs, event }) => ({ event, createdAt: new Date(atMs).toISOString() })) }
+}
+
+/**
+ * The day the preview pretends it is (`localStorage['graphrt.sample.today']`, `YYYY-MM-DD`), set only to look at a
+ * later day. Never the real date, so the seeded history stays the same whatever day the tests run.
+ */
+function pretendedSampleDay(): string | null {
+  const day = typeof localStorage === 'undefined' ? null : localStorage.getItem('graphrt.sample.today')
+  return day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null
+}
+
 /** The Runs screen history as backend runs with event logs, anchored at `nowMs`. */
 export function buildSeededRuns(nowMs: number): SeededRun[] {
-  return runRecords.map((record) => buildSeededRun(record, nowMs))
+  const seeded = runRecords.map((record) => buildSeededRun(record, nowMs))
+  // On a pretended day after OpenAI shut gpt-4o-mini down, the scheduled Maps leads run failed on it.
+  const day = pretendedSampleDay()
+  return day !== null && day >= '2027-01-14' ? [...seeded, buildClosedModelRun(nowMs)] : seeded
 }

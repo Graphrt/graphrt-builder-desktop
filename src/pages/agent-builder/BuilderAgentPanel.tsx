@@ -21,6 +21,7 @@ import { useAirgapped } from '@/hooks/useAirgapped'
 import { useCanChange } from '@/hooks/useCanChange'
 import { messages } from '@/i18n'
 import { withLocalizedLabels } from '@/i18n/localized'
+import { AgentClosingModelsNotice } from './AgentClosingModelsNotice'
 
 /**
  * The Nodes tab, loaded when it first opens: it brings React Flow and the whole
@@ -292,6 +293,7 @@ export function BuilderAgentPanel({
               {onlineView && onlineView.deployment.status !== 'failed' ? `on ${onlineView.providerName}` : messages().builder.startedByHand}
             </span>
           </div>
+          {activeTab === 'steps' && <AgentClosingModelsNotice agent={agent} isOnline={onlineView !== null && onlineView.deployment.status !== 'failed'} onlineHasChanges={onlineView?.hasChanges ?? false} onSwitched={onAbilitiesSaved} />}
           {activeTab === 'steps' && onlineView && (getHost().kind === 'web' ? <StudioEnvironments agentId={agent.id} agentName={agent.name} onChange={() => void deployment.reload()} /> : <AgentOnlinePanel agentId={agent.id} agentName={agent.name} view={onlineView} onViewChange={deployment.setView} />)}
           {activeTab === 'steps' && (
             <StepsTabContent

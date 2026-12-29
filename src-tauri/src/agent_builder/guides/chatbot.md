@@ -29,7 +29,7 @@
   `suggested_reply` (a reply the owner could send as is), both read from an `llm` node.
 - In a chatbot only (never in a report or any agent that has no customer), every model step that writes to the
   customer ends its system prompt with this sentence, word for word
-  (shorter wordings such as "in the customer's language" made gpt-4o-mini answer English questions in
+  (shorter wordings such as "in the customer's language" made a small OpenAI model answer English questions in
   Spanish or Indonesian): "Write your reply in the same language as the customer's message: English if
   they write English, Indonesian if they write Indonesian, and so on."
 - Chatbot flows never use `human-input`: nobody can approve a step in the middle of a chat. The hand-off

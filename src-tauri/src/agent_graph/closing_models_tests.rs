@@ -1,0 +1,202 @@
+use chrono::NaiveDate;
+
+use super::*;
+
+fn day(text: &str) -> NaiveDate {
+    NaiveDate::parse_from_str(text, "%Y-%m-%d").expect("a date")
+}
+
+/// Every step kind that calls a model, each place a model is named, and the providers that keep their own dates.
+pub(crate) const EVERY_KIND: &str = r#"version: "1"
+name: support
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: q, type: paragraph, required: true } ] }
+    - id: write
+      type: llm
+      title: Write the answer
+      model: { provider: openai, name: gpt-4o-mini, completion_params: { temperature: 0.2, max_tokens: 300 } }
+      prompt_template:
+        - { role: user, text: "{{#start.q#}}" }
+    - id: sort
+      type: question-classifier
+      model: { provider: openai, name: gpt-4.1-mini }
+      query_variable_selector: [start, q]
+      classes: [ { id: "1", name: order }, { id: "2", name: other } ]
+    - id: pick
+      type: parameter-extractor
+      model: { provider: openai, name: gpt-4o-mini-2024-07-18 }
+      query: ["start", "q"]
+      parameters: [ { name: city, type: string, description: The city, required: true } ]
+      instruction: Find the city
+    - id: helper
+      type: agent
+      model:
+        provider: anthropic
+        name: claude-haiku-5-5
+        fallbacks:
+          - { provider: openai, name: gpt-4o }
+          - { provider: azure-openai, name: gpt-4o-mini }
+      query: "{{#start.q#}}"
+      long_term_memory: { graph: { model: { provider: openai, name: gpt-4o-mini } } }
+      context_window: { max_tokens: 6000, summarize: { model: { provider: gemini, name: gemini-2.5-flash } } }
+    - id: credit
+      type: llm
+      model: { provider: graphrt, name: graphrt-auto }
+      prompt_template:
+        - { role: user, text: "{{#write.text#}}" }
+    - id: company
+      type: llm
+      model: { provider: azure-openai, name: gpt-4o-mini }
+      prompt_template:
+        - { role: user, text: "{{#write.text#}}" }
+    - { id: end, type: end, outputs: [ { variable: answer, value_selector: [write, text] } ] }
+  edges:
+    - { source: start, target: write }
+    - { source: write, target: sort }
+    - { source: sort, target: pick, handle: "1" }
+    - { source: sort, target: pick, handle: "2" }
+    - { source: pick, target: helper }
+    - { source: helper, target: credit }
+    - { source: credit, target: company }
+    - { source: company, target: end }
+"#;
+
+#[test]
+fn every_place_a_listed_model_is_named_is_found_with_its_date_replacement_and_prices() {
+    crate::flow::compile_flow(EVERY_KIND).expect("the fixture is a valid agent");
+    let found = closing_models(EVERY_KIND, day("2027-01-13")).unwrap();
+    let names: Vec<&str> = found.iter().map(|model| model.closing.model.as_str()).collect();
+    assert_eq!(names, ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4o-mini-2024-07-18", "gpt-4o", "gemini-2.5-flash"]);
+    let mini = &found[0];
+    assert!(!mini.closing.closed, "the day before");
+    assert_eq!(mini.closing.replacement, "gpt-5.4-mini");
+    assert_eq!(mini.price, Some(Price { input: 0.15, output: 0.60 }));
+    assert_eq!(mini.replacement_price, Some(Price { input: 0.75, output: 4.50 }));
+    let places: Vec<(&str, ModelPlace)> = mini.steps.iter().map(|step| (step.id.as_str(), step.place)).collect();
+    assert_eq!(places, [("write", ModelPlace::Step), ("helper", ModelPlace::Memory)]);
+    assert_eq!(mini.steps[0].title.as_deref(), Some("Write the answer"));
+    assert_eq!(found[3].steps[0].place, ModelPlace::Backup);
+    assert_eq!(found[3].closing.replacement, "gpt-5.4");
+    let summary = &found[4];
+    assert_eq!(summary.steps[0].place, ModelPlace::Summary);
+    assert!(summary.closing.closed, "Google answers it with another model since 2026-12-01");
+    assert_eq!(summary.price, Some(Price { input: 0.30, output: 2.50 }), "the price of the model that answers");
+    assert!(closing_models(EVERY_KIND, day("2027-01-14")).unwrap()[0].closing.closed);
+}
+
+#[test]
+fn one_change_moves_every_listed_model_and_leaves_azure_and_graphrt_credit_alone() {
+    let (changed, _) = replace_closing_models(EVERY_KIND, day("2027-01-13")).unwrap().expect("something to change");
+    crate::flow::compile_flow(&changed).expect("still a valid agent");
+    assert!(closing_models(&changed, day("2027-02-26")).unwrap().is_empty(), "{changed}");
+    let document: Json = serde_saphyr::from_str(&changed).unwrap();
+    let node =
+        |id: &str| document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap().clone();
+    assert_eq!(node("write")["model"]["name"], "gpt-5.4-mini");
+    assert_eq!(node("write")["model"]["completion_params"]["max_tokens"], 300, "the other settings stay");
+    assert_eq!(node("sort")["model"]["name"], "gpt-5.4-mini");
+    assert_eq!(node("pick")["model"]["name"], "gpt-5.4-mini");
+    assert_eq!(node("helper")["model"]["name"], "claude-haiku-5-5", "not listed");
+    assert_eq!(node("helper")["model"]["fallbacks"][0]["name"], "gpt-5.4");
+    assert_eq!(
+        node("helper")["model"]["fallbacks"][1],
+        serde_json::json!({"provider": "azure-openai", "name": "gpt-4o-mini"})
+    );
+    assert_eq!(node("helper")["long_term_memory"]["graph"]["model"]["name"], "gpt-5.4-mini");
+    assert_eq!(node("helper")["context_window"]["summarize"]["model"]["name"], "gemini-3.5-flash-lite");
+    assert_eq!(node("credit")["model"]["name"], "graphrt-auto");
+    assert_eq!(node("company")["model"], serde_json::json!({"provider": "azure-openai", "name": "gpt-4o-mini"}));
+    // Nothing listed: nothing to change.
+    assert_eq!(replace_closing_models(&changed, day("2027-02-26")).unwrap(), None);
+}
+
+/// An agent on claude-opus-4-5, which works until 22 January 2027, with the settings the app's own builder writes.
+const OPUS_4_5: &str = r#"version: "1"
+name: opus
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: q, type: paragraph, required: true } ] }
+    - id: write
+      type: llm
+      title: Write the answer
+      model: { provider: anthropic, name: claude-opus-4-5-20251101, completion_params: { temperature: 0.2 } }
+      prompt_template:
+        - { role: user, text: "{{#start.q#}}" }
+    - id: pick
+      type: parameter-extractor
+      title: Pull out the city
+      model: { provider: anthropic, name: claude-opus-4-5 }
+      query: [start, q]
+      parameters: [ { name: city, type: string, description: The city, required: true } ]
+      instruction: Find the city
+    - { id: end, type: end, outputs: [ { variable: answer, value_selector: [write, text] } ] }
+  edges:
+    - { source: start, target: write }
+    - { source: write, target: pick }
+    - { source: pick, target: end }
+"#;
+
+#[test]
+fn switching_claude_drops_what_the_new_model_refuses_and_says_so() {
+    let (changed, changes) = replace_closing_models(OPUS_4_5, day("2027-01-13")).unwrap().expect("listed");
+    crate::flow::compile_flow(&changed).expect("still a valid agent");
+    let document: Json = serde_saphyr::from_str(&changed).unwrap();
+    let node =
+        |id: &str| document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap().clone();
+    assert_eq!(node("write")["model"], serde_json::json!({"provider": "anthropic", "name": "claude-opus-5-5"}));
+    assert_eq!(node("pick")["reasoning_mode"], "prompt");
+    let fixes: Vec<(&str, &crate::model_rules::Fix)> =
+        changes.iter().map(|change| (change.step_id.as_str(), &change.fix)).collect();
+    assert_eq!(
+        fixes,
+        [
+            ("write", &crate::model_rules::Fix::RemoveSampling { setting: "temperature".into() }),
+            ("pick", &crate::model_rules::Fix::NoForcedTool)
+        ]
+    );
+    // The dated name's price is the price of its model.
+    let found = closing_models(OPUS_4_5, day("2027-01-13")).unwrap();
+    assert_eq!(found[0].price, Some(Price { input: 5.0, output: 25.0 }));
+}
+
+/// A step on an open model with a closed backup, memory and summary model.
+const HELPERS_CLOSED: &str = r#"version: "1"
+name: helpers
+graph:
+  nodes:
+    - { id: start, type: start }
+    - id: reply
+      type: agent
+      model: { provider: anthropic, name: claude-haiku-5-5, fallbacks: [ { provider: openai, name: gpt-4o-mini } ] }
+      query: "{{#sys.query#}}"
+      long_term_memory: { graph: { model: { provider: openai, name: gpt-4o } } }
+      context_window: { summarize: { model: { provider: openai, name: gpt-4.1-mini } } }
+    - { id: end, type: end, outputs: [] }
+  edges:
+    - { source: start, target: reply }
+    - { source: reply, target: end }
+"#;
+
+#[test]
+fn only_the_model_that_failed_is_named() {
+    let after = day("2027-01-14");
+    let refused = "model error: invalid_request_error: something the model does not take";
+    // The step's own model is open: a 400 is not explained by its closed memory or summary model.
+    assert_eq!(closed_model_of_failure(HELPERS_CLOSED, "reply", "model_bad_request", refused, after), None);
+    // Anthropic was down, graphrt asked the backup, and OpenAI answered 404: graphrt names the backup it tried last.
+    let backup = "after anthropic/claude-haiku-5-5 (server error 529); openai/gpt-4o-mini: The model `gpt-4o-mini` does not exist";
+    let failure =
+        closed_model_of_failure(HELPERS_CLOSED, "reply", "model_bad_request", backup, after).expect("the backup");
+    assert_eq!((failure.model.as_str(), failure.replacement.as_str()), ("gpt-4o-mini", "gpt-5.4-mini"));
+    assert_eq!(closed_model_of_failure(HELPERS_CLOSED, "reply", "model_bad_request", backup, day("2027-01-13")), None);
+    // Its own closed model, with a money limit: graphrt stops before the call because the model has no price.
+    let own = HELPERS_CLOSED.replace("name: claude-haiku-5-5", "name: claude-sonnet-4-5");
+    let failure = closed_model_of_failure(&own, "reply", "price_missing", "the run has a cost budget and ...", after);
+    assert_eq!(failure.map(|failure| failure.model), Some("claude-sonnet-4-5".to_owned()));
+    assert_eq!(
+        closed_model_of_failure(&own, "reply", "model_bad_request", refused, after).map(|f| f.model),
+        Some("claude-sonnet-4-5".to_owned())
+    );
+    assert_eq!(closed_model_of_failure(&own, "reply", "timeout", refused, after), None);
+}

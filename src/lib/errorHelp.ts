@@ -1,5 +1,6 @@
 import { BackendError, isBackendErrorWithCode } from '@/api/client'
 import { messages, type Messages } from '@/i18n'
+import { formatDate } from '@/i18n/format'
 
 /**
  * Plain words for an error kind: plugins and graphrt report a stable kind (`invalid_input`,
@@ -72,6 +73,8 @@ const familyByKind: Readonly<Record<string, ErrorFamily>> = {
   message_too_large: 'pluginMismatch',
   model_context_length: 'modelTextTooLong',
   model_bad_request: 'modelRefused',
+  // A step whose model its vendor shut down: the backend decides it from the list and the date (`closing_models.rs`).
+  model_closed: 'modelClosed',
   model_config: 'modelRefused',
   model_decode: 'modelRefused',
   model: 'modelRefused',
@@ -97,6 +100,48 @@ const remedyByFamily: Readonly<Partial<Record<ErrorFamily, ErrorRemedy>>> = {
   pluginProblem: 'pluginPage',
   pluginStopped: 'pluginPage',
   pluginMismatch: 'pluginPage',
+}
+
+/** What a failed step or run carries with `model_closed` (`closed_model` of the event, `ClosedModelFailure`). */
+export interface ClosedModelFailure {
+  provider: string
+  model: string
+  /** `YYYY-MM-DD`. */
+  closes: string
+  replacement: string
+}
+
+/** A `closed_model` value read from an event, or null when it is not one. */
+export function readClosedModel(value: unknown): ClosedModelFailure | null {
+  if (!value || typeof value !== 'object') return null
+  const { provider, model, closes, replacement } = value as Record<string, unknown>
+  if (typeof provider !== 'string' || typeof model !== 'string' || typeof closes !== 'string' || typeof replacement !== 'string') return null
+  return { provider, model, closes, replacement }
+}
+
+/** A closing day (`YYYY-MM-DD`) as people write it in the app's language: "14 January 2027", "14 Januari 2027". */
+export function formatClosingDay(day: string): string {
+  const [year, month, date] = day.split('-').map(Number)
+  return formatDate(new Date(Date.UTC(year, month - 1, date)), { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
+/** The company behind a provider, as people know it ("OpenAI", "Google"). */
+export function vendorName(provider: string): string {
+  return messages().modelClosing.vendors[provider] ?? provider
+}
+
+/**
+ * The explanation of a step that failed because its vendor shut its model down: which model, since when, and the
+ * model to switch to, in the app's language.
+ */
+export function explainClosedModel(failure: ClosedModelFailure): ErrorHelp {
+  const t = messages().modelClosing
+  return {
+    family: 'modelClosed',
+    headline: t.errorHeadline(vendorName(failure.provider), failure.model, formatClosingDay(failure.closes)),
+    nextStep: t.errorNextStep(failure.replacement),
+    remedy: null,
+  }
 }
 
 /** Families whose fix is on a plugin's page; without a known plugin they have no button. */

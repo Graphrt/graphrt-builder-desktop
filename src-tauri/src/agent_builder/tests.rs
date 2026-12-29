@@ -1475,7 +1475,7 @@ fn a_chatbot_build_shows_a_working_chatbot_that_passes_every_check() {
         None,
         language::Language::English,
     );
-    assert!(chatbot_request.contains(prompt::EXAMPLE_CHATBOT.trim_end()));
+    assert!(chatbot_request.contains(&prompt::with_current_models(prompt::EXAMPLE_CHATBOT.trim_end())));
     assert!(chatbot_request.contains("template: \"true\""));
     // Each step that writes to the customer names the language rule with examples (see guides/chatbot.md).
     assert_eq!(prompt::EXAMPLE_CHATBOT.matches("English if they write English").count(), 2);

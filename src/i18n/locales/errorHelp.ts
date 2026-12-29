@@ -88,6 +88,10 @@ export const errorHelp = defineMessages(
         headline: 'The AI model could not handle this request',
         nextStep: 'Try again. If it keeps happening, choose another model in Connections.',
       },
+      modelClosed: {
+        headline: 'The maker of this AI model shut it down',
+        nextStep: 'Open the agent and switch its steps to the suggested model with one click, then run it again.',
+      },
       addressNotAllowed: {
         headline: 'The agent tried to reach an address it may not use',
         nextStep: 'If you trust that address, add it to the trusted addresses in the agent’s builder, then run it again.',
@@ -199,6 +203,10 @@ export const errorHelp = defineMessages(
       modelRefused: {
         headline: 'Model AI tidak bisa memproses permintaan ini',
         nextStep: 'Coba lagi. Kalau terus terjadi, pilih model lain di Koneksi.',
+      },
+      modelClosed: {
+        headline: 'Pembuat model AI ini sudah menutupnya',
+        nextStep: 'Buka agent ini, ganti langkahnya ke model yang disarankan dengan satu klik, lalu jalankan lagi.',
       },
       addressNotAllowed: {
         headline: 'Agent mencoba menghubungi alamat yang tidak diizinkan',

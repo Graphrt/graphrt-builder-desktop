@@ -59,6 +59,10 @@ fn pasted(name: &str, bytes: &[u8]) -> PastedPicture {
 fn models_that_look_at_pictures_are_told_apart_from_those_that_do_not() {
     assert!(model_sees_pictures(&model(ModelProvider::Openai, "gpt-4o-mini")));
     assert!(model_sees_pictures(&model(ModelProvider::Openai, "gpt-4.1")));
+    assert!(model_sees_pictures(&model(ModelProvider::Openai, "gpt-5.4-mini")));
+    assert!(model_sees_pictures(&model(ModelProvider::Openai, "gpt-6-luna")));
+    assert!(!model_sees_pictures(&model(ModelProvider::Openai, "o3")), "shut down");
+    assert!(model_sees_pictures(&model(ModelProvider::AzureOpenai, "o3")), "Azure keeps its own dates");
     assert!(model_sees_pictures(&model(ModelProvider::Anthropic, "claude-sonnet-5-5")));
     assert!(model_sees_pictures(&model(ModelProvider::Gemini, "gemini-2.5-flash")));
     assert!(model_sees_pictures(&model(ModelProvider::Bedrock, "anthropic.claude-3-haiku")));
@@ -344,11 +348,7 @@ async fn live_a_picture_reaches_a_real_model_as_image_input() {
         Ok("anthropic") => (ModelProvider::Anthropic, "ANTHROPIC_API_KEY"),
         _ => (ModelProvider::Openai, "OPENAI_API_KEY"),
     };
-    let model_name = crate::credentials::RECOMMENDED_MODELS
-        .iter()
-        .find(|(candidate, _)| *candidate == provider)
-        .map(|(_, name)| (*name).to_owned())
-        .unwrap();
+    let model_name = crate::credentials::recommended_keyed_model(provider).unwrap().to_owned();
     let credentials = crate::credentials::CredentialStore::in_memory();
     let api_key = std::env::var(key_variable).unwrap_or_else(|_| panic!("set {key_variable}"));
     credentials.set_api_key(provider, api_key.trim()).unwrap();

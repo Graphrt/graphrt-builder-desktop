@@ -1,0 +1,113 @@
+{
+  "readOn": "2026-12-29",
+  "sources": {
+    "openai": "https://developers.openai.com/api/docs/deprecations",
+    "anthropic": "https://docs.anthropic.com/en/docs/about-claude/model-deprecations",
+    "gemini": "https://ai.google.dev/gemini-api/docs/deprecations"
+  },
+  "recommended": {
+    "openai": "gpt-5.4-mini",
+    "anthropic": "claude-haiku-5-5",
+    "gemini": "gemini-3.8-flash",
+    "deepseek": "deepseek-chat"
+  },
+  "modelRules": [
+    {
+      "provider": "openai",
+      "names": ["gpt-5.4", "gpt-5.4-mini"],
+      "reasoningEfforts": ["none", "low", "medium", "high", "xhigh"],
+      "defaultEffort": "none",
+      "toolsNeedNoReasoning": true,
+      "samplingOnlyWithoutReasoning": true,
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-5.4-mini: Reasoning.effort supports none (default), low, medium, high and xhigh (same on the gpt-5.4 page)",
+        "https://developers.openai.com/api/docs/guides/migrate-to-responses: Starting with GPT-5.4, Chat Completions does not support tool calling with reasoning_effort values other than none",
+        "https://developers.openai.com/api/docs/guides/reasoning: for gpt-5.4 both APIs reject minimal, choose low, and remove temperature and top_p then"
+      ]
+    },
+    {
+      "provider": "openai",
+      "names": ["gpt-6-luna"],
+      "reasoningEfforts": ["none", "low", "medium", "high", "xhigh", "max"],
+      "defaultEffort": "medium",
+      "toolsNeedNoReasoning": true,
+      "samplingOnlyWithoutReasoning": true,
+      "sources": [
+        "https://developers.openai.com/api/docs/models/gpt-6-luna: reasoning.effort supports none, low, medium (default), high, xhigh and max. Chat Completions supports function calling only with reasoning_effort set to none",
+        "https://developers.openai.com/api/docs/guides/latest-model/gpt-6-astra: GPT-6 Luna supports function calling in Chat Completions only with reasoning_effort none. When reasoning effort is not none, remove temperature, top_p and top_logprobs"
+      ]
+    },
+    {
+      "provider": "anthropic",
+      "names": ["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-mythos-5-2", "claude-mythos-5-1"],
+      "refusesSampling": ["temperature", "top_p", "top_k"],
+      "refusesThinkingBudget": true,
+      "refusesForcedTool": true,
+      "sources": [
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: API version 2023-06-01, Claude 4.7 and later models: temperature only 1, top_p only 0.99, top_k none, any other value returns a 400 error. Thinking type enabled returns a 400 error on these models",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools: Fable 5.2 and 5.1, Mythos 5.2 and 5.1, Opus 5.6 and 5.5, Sonnet 5.6 and 5.5 return a 400 error for tool_choice tool and any"
+      ]
+    },
+    {
+      "provider": "anthropic",
+      "names": ["claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5", "claude-haiku-5-5", "claude-fable-5", "claude-mythos-5"],
+      "refusesSampling": ["temperature", "top_p", "top_k"],
+      "refusesThinkingBudget": true,
+      "refusesForcedTool": false,
+      "sources": [
+        "https://platform.claude.com/docs/en/build-with-claude/thinking/reference/configuration: API version 2023-06-01, Claude 4.7 and later models: temperature only 1, top_p only 0.99, top_k none, any other value returns a 400 error. Thinking type enabled returns a 400 error on these models",
+        "https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools: models not in the forced tool list accept forced tool use"
+      ]
+    }
+  ],
+  "closing": [
+    { "provider": "openai", "names": ["gpt-4o-mini", "gpt-4o-mini-2024-07-18"], "closes": "2027-01-14" },
+    { "provider": "openai", "names": ["gpt-4.1-mini", "gpt-4.1-mini-2025-04-14"], "closes": "2027-01-14" },
+    { "provider": "openai", "names": ["gpt-4o", "gpt-4o-2024-08-06", "gpt-4o-2024-11-20"], "closes": "2027-01-14", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-4.1", "gpt-4.1-2025-04-14"], "closes": "2027-01-14", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-5", "gpt-5-2025-08-07"], "closes": "2026-12-11", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["o3", "o3-2025-04-16"], "closes": "2026-12-11", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-5-mini", "gpt-5-mini-2025-08-07"], "closes": "2026-12-11" },
+    { "provider": "openai", "names": ["gpt-5-nano", "gpt-5-nano-2025-08-07"], "closes": "2026-12-11" },
+    { "provider": "openai", "names": ["gpt-5.2-chat-latest"], "closes": "2026-08-10", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-5.3-chat-latest"], "closes": "2026-08-10", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-5-chat-latest"], "closes": "2026-07-23", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-5.1-chat-latest"], "closes": "2026-07-23", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-4.1-nano", "gpt-4.1-nano-2025-04-14"], "closes": "2026-10-23" },
+    { "provider": "openai", "names": ["o4-mini", "o4-mini-2025-04-16"], "closes": "2026-10-23" },
+    { "provider": "openai", "names": ["o3-mini", "o3-mini-2025-01-31"], "closes": "2026-10-23" },
+    { "provider": "openai", "names": ["gpt-3.5-turbo", "gpt-3.5-turbo-0125"], "closes": "2026-10-23" },
+    { "provider": "openai", "names": ["o1", "o1-2024-12-17"], "closes": "2026-10-23", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-4o-2024-05-13"], "closes": "2026-10-23", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-4", "gpt-4-0613"], "closes": "2026-10-23", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-4-turbo", "gpt-4-turbo-2024-04-09"], "closes": "2026-10-23", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-4-1106-preview"], "closes": "2026-10-23", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["gpt-3.5-turbo-1106"], "closes": "2026-09-28" },
+    { "provider": "openai", "names": ["gpt-4-0125-preview", "gpt-4-turbo-preview"], "closes": "2026-03-26", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["chatgpt-4o-latest"], "closes": "2026-02-17", "replacement": "gpt-5.4" },
+    { "provider": "openai", "names": ["o1-mini"], "closes": "2025-10-27" },
+    { "provider": "openai", "names": ["o1-preview"], "closes": "2025-07-28", "replacement": "gpt-5.4" },
+    { "provider": "anthropic", "names": ["claude-opus-4-5", "claude-opus-4-5-20251101"], "closes": "2027-01-22", "replacement": "claude-opus-5-5" },
+    { "provider": "anthropic", "names": ["claude-sonnet-4-5", "claude-sonnet-4-5-20250929"], "closes": "2026-11-30", "replacement": "claude-sonnet-5-6" },
+    { "provider": "anthropic", "names": ["claude-opus-4-1", "claude-opus-4-1-20250805"], "closes": "2026-08-05", "replacement": "claude-opus-4-8" },
+    { "provider": "anthropic", "names": ["claude-opus-4-0", "claude-opus-4-20250514"], "closes": "2026-06-15", "replacement": "claude-opus-4-8" },
+    { "provider": "anthropic", "names": ["claude-sonnet-4-0", "claude-sonnet-4-20250514"], "closes": "2026-06-15", "replacement": "claude-sonnet-5-5" },
+    { "provider": "anthropic", "names": ["claude-3-haiku-20240307"], "closes": "2026-04-20" },
+    { "provider": "anthropic", "names": ["claude-3-7-sonnet-latest", "claude-3-7-sonnet-20250219"], "closes": "2026-02-19", "replacement": "claude-sonnet-5-5" },
+    { "provider": "anthropic", "names": ["claude-3-5-haiku-latest", "claude-3-5-haiku-20241022"], "closes": "2026-02-19" },
+    { "provider": "anthropic", "names": ["claude-3-opus-latest", "claude-3-opus-20240229"], "closes": "2026-01-05", "replacement": "claude-opus-4-8" },
+    { "provider": "anthropic", "names": ["claude-3-5-sonnet-latest", "claude-3-5-sonnet-20240620", "claude-3-5-sonnet-20241022"], "closes": "2025-10-28", "replacement": "claude-sonnet-5-5" },
+    { "provider": "anthropic", "names": ["claude-3-sonnet-20240229"], "closes": "2025-07-21", "replacement": "claude-sonnet-5-5" },
+    { "provider": "gemini", "names": ["gemini-4-argon"], "closes": "2026-12-15", "replacement": "gemini-4-carbon", "answeredBy": "gemini-4-carbon" },
+    { "provider": "gemini", "names": ["gemini-2.5-flash"], "closes": "2026-12-01", "replacement": "gemini-3.5-flash-lite", "answeredBy": "gemini-3.5-flash-lite" },
+    { "provider": "gemini", "names": ["gemini-2.5-pro"], "closes": "2026-12-01", "replacement": "gemini-3.8-flash", "answeredBy": "gemini-3.8-flash" },
+    { "provider": "gemini", "names": ["gemini-2.0-flash", "gemini-2.0-flash-001"], "closes": "2026-06-01", "replacement": "gemini-3.6-flash" },
+    { "provider": "gemini", "names": ["gemini-2.0-flash-lite", "gemini-2.0-flash-lite-001"], "closes": "2026-06-01", "replacement": "gemini-3.5-flash-lite" },
+    { "provider": "gemini", "names": ["gemini-3.1-flash-lite-preview"], "closes": "2026-05-25", "replacement": "gemini-3.5-flash-lite" },
+    { "provider": "gemini", "names": ["gemini-2.5-flash-lite-preview-09-2025"], "closes": "2026-03-31", "replacement": "gemini-3.5-flash-lite" },
+    { "provider": "gemini", "names": ["gemini-3-pro-preview"], "closes": "2026-03-09", "replacement": "gemini-3.1-pro-preview" },
+    { "provider": "gemini", "names": ["gemini-2.5-flash-preview-09-2025"], "closes": "2026-02-17", "replacement": "gemini-3.5-flash-lite" },
+    { "provider": "gemini", "names": ["gemini-2.5-pro-preview-03-25", "gemini-2.5-pro-preview-05-06", "gemini-2.5-pro-preview-06-05"], "closes": "2025-12-02", "replacement": "gemini-3.8-flash" },
+    { "provider": "gemini", "names": ["gemini-2.5-flash-preview-05-20"], "closes": "2025-11-18", "replacement": "gemini-3.6-flash" }
+  ]
+}

@@ -1,0 +1,324 @@
+//! What a model refuses, applied before it can refuse it.
+//!
+//! The rules come from the vendors' own pages and live in `src/lib/modelLifecycle.json` (`modelRules`, each with
+//! the page it was read from; see [`crate::model_lifecycle::rule_for`]). One function, [`decide`], says what has to
+//! change for a model: sampling settings it refuses, a thinking budget it refuses, a forced tool call it refuses,
+//! a reasoning effort it does not know, tools that need `reasoning_effort: none`. It is applied in two places:
+//!
+//! - every request to OpenAI, Anthropic or Gemini on this computer ([`RuleFittedModel`], wrapped around each of
+//!   them in the model registry), so the builder, its plan, the quality judges, a run and a backup model all get it,
+//!   whatever wrote the request;
+//! - every document the app saves (`storage::agents`, through `agent_graph::model_fit`) and every copy it puts
+//!   online, so the saved steps say what is really sent and an online copy works without this computer.
+//!
+//! Nothing here changes which model is used: only settings the model would answer with a 400.
+
+use std::sync::Arc;
+
+use futures::future::BoxFuture;
+use graphrt_llm::{ChatModel, ChatRequest, ChatStream, LlmError, ToolChoice};
+use serde::Serialize;
+use serde_json::{json, Value as Json};
+
+use crate::model_lifecycle::{self, ModelRule};
+
+/// Where a reasoning effort is set: `reasoning_effort` (OpenAI's own field, sent as is) or graphrt's `effort`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EffortKey {
+    ReasoningEffort,
+    Effort,
+}
+
+impl EffortKey {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::ReasoningEffort => "reasoning_effort",
+            Self::Effort => "effort",
+        }
+    }
+}
+
+/// The settings of one call that a rule can be about.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Settings {
+    pub temperature: bool,
+    pub top_p: bool,
+    pub top_k: bool,
+    /// `thinking: {type: enabled, budget_tokens}`.
+    pub thinking_budget: bool,
+    /// The call forces a tool (`tool_choice` `tool` or `any`; an extractor step in its default mode).
+    pub forced_tool: bool,
+    pub reasoning_effort: Option<String>,
+    pub effort: Option<String>,
+    /// The call offers tools.
+    pub sends_tools: bool,
+}
+
+/// One change a rule asks for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "fix", rename_all = "camelCase")]
+pub enum Fix {
+    /// Leave out `temperature`, `top_p` or `top_k`.
+    RemoveSampling { setting: String },
+    /// Leave out the thinking budget.
+    RemoveThinkingBudget,
+    /// Do not force a tool call (an extractor step reads the answer from text instead).
+    NoForcedTool,
+    /// Set an effort the model takes.
+    SetEffort { key: EffortKey, from: Option<String>, to: String },
+    /// Leave out an effort the model does not know.
+    RemoveEffort { key: EffortKey, from: String },
+}
+
+fn accepts(rule: &ModelRule, effort: &str) -> bool {
+    rule.reasoning_efforts.iter().any(|known| known == effort)
+}
+
+/// What `rule` asks to change in `settings`. Empty when the model takes them as they are.
+pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
+    let mut fixes = Vec::new();
+    let mut sampling =
+        vec![("temperature", settings.temperature), ("top_p", settings.top_p), ("top_k", settings.top_k)];
+    for (name, present) in &mut sampling {
+        if *present && rule.refuses_sampling.iter().any(|refused| refused == name) {
+            fixes.push(Fix::RemoveSampling { setting: (*name).to_owned() });
+            *present = false;
+        }
+    }
+    if settings.thinking_budget && rule.refuses_thinking_budget {
+        fixes.push(Fix::RemoveThinkingBudget);
+    }
+    let mut sends_tools = settings.sends_tools;
+    if settings.forced_tool && rule.refuses_forced_tool {
+        fixes.push(Fix::NoForcedTool);
+    }
+    if rule.reasoning_efforts.is_empty() {
+        return fixes;
+    }
+    // The effort the request sets, after unknown values are mapped (`minimal` is `low` where `low` exists).
+    let mut set: Vec<(EffortKey, Option<String>)> = Vec::new();
+    for (key, value) in
+        [(EffortKey::ReasoningEffort, &settings.reasoning_effort), (EffortKey::Effort, &settings.effort)]
+    {
+        let Some(value) = value.as_deref().map(str::trim).filter(|value| !value.is_empty()) else { continue };
+        let value = value.to_ascii_lowercase();
+        if accepts(rule, &value) {
+            set.push((key, Some(value)));
+        } else if value == "minimal" && accepts(rule, "low") {
+            fixes.push(Fix::SetEffort { key, from: Some(value), to: "low".into() });
+            set.push((key, Some("low".into())));
+        } else {
+            fixes.push(Fix::RemoveEffort { key, from: value });
+        }
+    }
+    // `reasoning_effort` wins over `effort` when both are set, as in graphrt's OpenAI client.
+    let explicit = set
+        .iter()
+        .find(|(key, _)| *key == EffortKey::ReasoningEffort)
+        .or_else(|| set.first())
+        .and_then(|(_, v)| v.clone());
+    let effective = explicit.clone().or_else(|| rule.default_effort.clone()).unwrap_or_else(|| "none".into());
+    let set_none = |fixes: &mut Vec<Fix>| {
+        let from = settings.reasoning_effort.clone();
+        fixes.retain(|fix| {
+            !matches!(
+                fix,
+                Fix::SetEffort { key: EffortKey::ReasoningEffort, .. }
+                    | Fix::RemoveEffort { key: EffortKey::ReasoningEffort, .. }
+            )
+        });
+        fixes.push(Fix::SetEffort { key: EffortKey::ReasoningEffort, from, to: "none".into() });
+        if set.iter().any(|(key, value)| *key == EffortKey::Effort && value.is_some()) {
+            fixes.retain(|fix| !matches!(fix, Fix::SetEffort { key: EffortKey::Effort, .. }));
+            fixes.push(Fix::RemoveEffort { key: EffortKey::Effort, from: settings.effort.clone().unwrap_or_default() });
+        }
+    };
+    if settings.forced_tool && rule.refuses_forced_tool {
+        // An extractor that reads text sends no tool.
+        sends_tools = false;
+    }
+    if sends_tools && rule.tools_need_no_reasoning && effective != "none" {
+        set_none(&mut fixes);
+        return fixes;
+    }
+    let sampling_left: Vec<&str> =
+        sampling.iter().filter(|(name, present)| *present && *name != "top_k").map(|(name, _)| *name).collect();
+    if rule.sampling_only_without_reasoning && !sampling_left.is_empty() && effective != "none" {
+        if explicit.is_some() {
+            // The person asked for reasoning: the sampling settings go.
+            for name in sampling_left {
+                fixes.push(Fix::RemoveSampling { setting: name.to_owned() });
+            }
+        } else {
+            // The model reasons only by its default: asking for none keeps the person's sampling settings.
+            set_none(&mut fixes);
+        }
+    }
+    fixes
+}
+
+fn text_of(value: Option<&Json>) -> Option<String> {
+    value.and_then(Json::as_str).map(str::to_owned)
+}
+
+/// The settings of `request`.
+pub fn request_settings(request: &ChatRequest) -> Settings {
+    Settings {
+        temperature: request.temperature.is_some(),
+        top_p: request.top_p.is_some(),
+        top_k: request.extra.contains_key("top_k"),
+        thinking_budget: request.extra.get("thinking").is_some_and(is_thinking_budget),
+        forced_tool: matches!(request.tool_choice, Some(ToolChoice::Tool(_) | ToolChoice::Required)),
+        reasoning_effort: text_of(request.extra.get("reasoning_effort")),
+        effort: request.effort.clone(),
+        sends_tools: !request.tools.is_empty(),
+    }
+}
+
+/// `thinking: {type: enabled, ...}` or one with a `budget_tokens`.
+pub fn is_thinking_budget(value: &Json) -> bool {
+    value.get("type").and_then(Json::as_str) == Some("enabled") || value.get("budget_tokens").is_some()
+}
+
+/// `request` as `provider` takes it on its model (see the module documentation).
+pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
+    let Some(rule) = model_lifecycle::rule_for(provider, &request.model) else { return request };
+    for fix in decide(rule, &request_settings(&request)) {
+        match fix {
+            Fix::RemoveSampling { setting } => match setting.as_str() {
+                "temperature" => request.temperature = None,
+                "top_p" => request.top_p = None,
+                other => {
+                    request.extra.remove(other);
+                }
+            },
+            Fix::RemoveThinkingBudget => {
+                request.extra.remove("thinking");
+            }
+            Fix::NoForcedTool => request.tool_choice = Some(ToolChoice::Auto),
+            Fix::SetEffort { key: EffortKey::ReasoningEffort, to, .. } => {
+                request.extra.insert("reasoning_effort".into(), json!(to));
+            }
+            Fix::SetEffort { key: EffortKey::Effort, to, .. } => request.effort = Some(to),
+            Fix::RemoveEffort { key: EffortKey::ReasoningEffort, .. } => {
+                request.extra.remove("reasoning_effort");
+            }
+            Fix::RemoveEffort { key: EffortKey::Effort, .. } => request.effort = None,
+        }
+    }
+    request
+}
+
+/// A provider's model whose requests are fitted to [`crate::model_lifecycle`]'s rules before they are sent.
+#[derive(Debug)]
+pub(crate) struct RuleFittedModel {
+    provider: &'static str,
+    inner: Arc<dyn ChatModel>,
+}
+
+impl RuleFittedModel {
+    pub(crate) fn around(provider: &'static str, inner: Arc<dyn ChatModel>) -> Arc<dyn ChatModel> {
+        Arc::new(Self { provider, inner })
+    }
+}
+
+impl ChatModel for RuleFittedModel {
+    fn chat(&self, request: ChatRequest) -> BoxFuture<'_, Result<ChatStream, LlmError>> {
+        self.inner.chat(fit_request(self.provider, request))
+    }
+
+    fn default_max_tokens(&self) -> Option<u32> {
+        self.inner.default_max_tokens()
+    }
+
+    fn param_dialect(&self) -> Option<graphrt_llm::params::ParamDialect> {
+        self.inner.param_dialect()
+    }
+}
+
+/// What OpenAI refuses in a Chat Completions body, written from its pages and not from `modelRules`, so the fake
+/// servers of the tests check the app against the vendor and not against itself. `None` when it takes the body.
+#[cfg(test)]
+pub(crate) fn fake_openai_refusal(body: &Json) -> Option<String> {
+    let model = body["model"].as_str().unwrap_or_default();
+    let base = crate::model_lifecycle::base_model(model);
+    let default_effort = match base.as_str() {
+        "gpt-5.4" | "gpt-5.4-mini" => "none",
+        "gpt-6-luna" => "medium",
+        _ => return None,
+    };
+    let effort = body["reasoning_effort"].as_str().unwrap_or(default_effort);
+    if effort == "minimal" {
+        return Some(format!(
+            "Unsupported value: 'reasoning_effort' does not support 'minimal' with this model ({model})."
+        ));
+    }
+    let tools = body["tools"].as_array().is_some_and(|tools| !tools.is_empty());
+    if tools && effort != "none" {
+        return Some(format!(
+            "Function tools with reasoning_effort are not supported for {model} in /v1/chat/completions."
+        ));
+    }
+    if (body.get("temperature").is_some() || body.get("top_p").is_some()) && effort != "none" {
+        return Some(format!("Unsupported parameter: 'temperature' is not supported with reasoning on {model}."));
+    }
+    None
+}
+
+/// What Anthropic refuses in a Messages body (API version 2023-06-01), written from its pages, not from
+/// `modelRules`. `None` when it takes the body.
+#[cfg(test)]
+pub(crate) fn fake_anthropic_refusal(body: &Json) -> Option<String> {
+    let model = crate::model_lifecycle::base_model(body["model"].as_str().unwrap_or_default());
+    let later = [
+        "claude-opus-4-7",
+        "claude-opus-4-8",
+        "claude-opus-5",
+        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
+        "claude-haiku-5-5",
+        "claude-fable-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-mythos-5",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+    ];
+    let no_forced_tool = [
+        "claude-opus-5-5",
+        "claude-opus-5-6",
+        "claude-sonnet-5-5",
+        "claude-sonnet-5-6",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-mythos-5-1",
+        "claude-mythos-5-2",
+    ];
+    if body.get("temperature").is_some() && body.get("top_p").is_some() {
+        return Some("`temperature` and `top_p` cannot both be specified for this model.".into());
+    }
+    if later.contains(&model.as_str()) {
+        if body.get("temperature").and_then(Json::as_f64).is_some_and(|value| value != 1.0) {
+            return Some("`temperature` is deprecated for this model.".into());
+        }
+        if body.get("top_p").and_then(Json::as_f64).is_some_and(|value| value != 0.99) || body.get("top_k").is_some() {
+            return Some("`top_p` and `top_k` are not supported for this model.".into());
+        }
+        if body["thinking"]["type"] == "enabled" {
+            return Some("thinking.type.enabled is not supported for this model. Use thinking.type.adaptive.".into());
+        }
+    }
+    if no_forced_tool.contains(&model.as_str()) && matches!(body["tool_choice"]["type"].as_str(), Some("tool" | "any"))
+    {
+        return Some("tool_choice: type \"tool\" and \"any\" are not supported for this model.".into());
+    }
+    None
+}
+
+#[cfg(test)]
+#[path = "model_rules_tests.rs"]
+mod tests;

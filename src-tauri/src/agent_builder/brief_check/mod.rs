@@ -673,7 +673,7 @@ pub async fn check_new_agent(
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
 ) -> AppResult<Option<BriefCheckResult>> {
     let config = config::config();
-    let choice = crate::credentials::default_model(credentials, db)?;
+    let choice = crate::credentials::working_default_model(credentials, db, crate::model_lifecycle::today())?;
     let provider = choice.provider.registry_name();
     if !config.providers.iter().any(|name| name == provider) {
         return Ok(None);

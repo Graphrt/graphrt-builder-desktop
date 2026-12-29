@@ -283,7 +283,11 @@ impl QualityService {
         }
         let input_name = input_name_of(&agent)?;
         let settings = self.settings(agent_id)?;
-        let judge_model = crate::credentials::default_model(&self.dependencies.credentials, self.db())?;
+        let judge_model = crate::credentials::working_default_model(
+            &self.dependencies.credentials,
+            self.db(),
+            crate::model_lifecycle::today(),
+        )?;
         // Fails here, before a check is recorded, when the agent cannot run (keys, plugins, flow).
         let target = AgentTarget::new(self.dependencies.clone(), agent.clone())?;
         let handoff_rules = handoff_rules_of(self.db(), &agent)?;

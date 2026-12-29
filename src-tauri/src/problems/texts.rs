@@ -248,6 +248,69 @@ impl ProblemTexts {
             "Coba lagi nanti, atau minta chat di builder mengubah langkah ini",
         )
     }
+    pub(super) fn closed_model_title(self, provider: &str, model: &str, closes: &str) -> String {
+        let vendor = match provider {
+            "openai" => "OpenAI",
+            "anthropic" => "Anthropic",
+            "gemini" => "Google",
+            other => other,
+        };
+        self.pick(
+            format!("{vendor} shut down {model} on {}", self.day(closes)),
+            format!("{vendor} sudah menutup {model} pada {}", self.day(closes)),
+        )
+    }
+    pub(super) fn closed_model_detail(self, step: &str, model: &str, replacement: &str, nothing_after: &str) -> String {
+        self.pick(
+            format!("The run stopped at {step}, because {model} no longer answers. The app suggests {replacement}. {nothing_after}"),
+            format!("Run berhenti di {step}, karena {model} tidak menjawab lagi. Aplikasi menyarankan {replacement}. {nothing_after}"),
+        )
+    }
+    pub(super) fn closed_model_fix(self, replacement: &str) -> String {
+        self.pick(
+            format!("Open the agent and switch its steps to {replacement} with one click"),
+            format!("Buka agent ini dan ganti langkahnya ke {replacement} dengan satu klik"),
+        )
+    }
+    /// A day `YYYY-MM-DD` as people write it: "14 January 2027", "14 Januari 2027".
+    fn day(self, day: &str) -> String {
+        const EN: [&str; 12] = [
+            "January",
+            "February",
+            "March",
+            "April",
+            "May",
+            "June",
+            "July",
+            "August",
+            "September",
+            "October",
+            "November",
+            "December",
+        ];
+        const ID: [&str; 12] = [
+            "Januari",
+            "Februari",
+            "Maret",
+            "April",
+            "Mei",
+            "Juni",
+            "Juli",
+            "Agustus",
+            "September",
+            "Oktober",
+            "November",
+            "Desember",
+        ];
+        let Ok(date) = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d") else { return day.to_owned() };
+        let month = usize::try_from(chrono::Datelike::month0(&date)).unwrap_or_default();
+        let names = match self.language {
+            UiLanguage::En => EN,
+            UiLanguage::Id => ID,
+        };
+        let name = names.get(month).copied().unwrap_or_default();
+        format!("{} {name} {}", chrono::Datelike::day(&date), chrono::Datelike::year(&date))
+    }
     pub(super) fn model_title(self) -> String {
         self.word("The AI model did not answer", "Model AI tidak menjawab")
     }

@@ -28,6 +28,7 @@ import { MissingPluginInstall } from './new-agent/MissingPluginInstall'
 import { CreditBannerFromBalance } from '@/components/credit/CreditBannerFromBalance'
 import { listBuildModes } from '@/api/builder'
 import { BuildModePicker } from './new-agent/BuildModePicker'
+import { DefaultModelClosingNotice } from '@/components/models/ClosingModelNotices'
 
 /** Which kind of agent to make: Graphrt decides from the description unless the person picks one (inside "Advanced options"). */
 type KindChoice = AgentKind | null
@@ -336,6 +337,7 @@ export function NewAgentPage() {
           <p className="m-0 text-[15px] leading-normal text-body">{messages().newAgent.pageIntro}</p>
         </div>
         <CreditBannerFromBalance />
+        <DefaultModelClosingNotice place="builder" />
         <label htmlFor="task" className="sr-only">
           {messages().newAgent.describeTheJob}
         </label>

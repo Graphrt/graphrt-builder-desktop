@@ -591,3 +591,43 @@ fn an_agent_the_builders_check_could_not_make_run_is_listed_until_it_changes() {
     fixture.db.update_agent_flow(&agent.id, &format!("{SIMPLE_ANSWER}\n# changed"), "changed").unwrap();
     assert!(fixture.problems_of(ProblemKind::BuildNotReady).is_empty());
 }
+
+/// A run that stopped because the vendor shut the step's model down (as `engine::driver` stores it).
+fn closed_model_events(container: bool) -> Vec<Json> {
+    let closed =
+        json!({"provider": "openai", "model": "gpt-4o-mini", "closes": "2027-01-14", "replacement": "gpt-5.4-mini"});
+    let error = "OpenAI shut down the model gpt-4o-mini on 14 January 2027, so this step can no longer run.";
+    let mut events = vec![
+        json!({"type": "run_started"}),
+        json!({"type": "node_started", "node_id": "answer_question", "kind": "llm", "title": "Answer the question"}),
+        json!({"type": "node_failed", "node_id": "answer_question", "error": error, "error_type": "model_closed", "closed_model": closed, "handled": false}),
+    ];
+    if container {
+        events.push(json!({"type": "node_failed", "node_id": "each", "error": format!("iteration item 0 failed: {error}"), "error_type": "model_closed", "closed_model": closed, "handled": false}));
+    }
+    events.push(json!({"type": "run_failed", "error": error, "error_type": "model_closed", "closed_model": closed}));
+    events
+}
+
+#[test]
+fn a_shut_down_model_is_explained_with_the_replacement_in_both_languages_also_in_a_loop() {
+    let fixture = Fixture::new();
+    let agent = fixture.agent("Answers", SIMPLE_ANSWER);
+    let run = fixture.finished_run(&agent, RunTrigger::Schedule, RunStatus::Failed, &closed_model_events(false));
+    let report = failed_run_report(&fixture.db, &run.id).unwrap();
+    assert_eq!(report.title, "OpenAI shut down gpt-4o-mini on 14 January 2027");
+    assert!(report.explanation.contains("The app suggests gpt-5.4-mini"), "{}", report.explanation);
+    assert_eq!(report.fix_steps[0], "Open the agent and switch its steps to gpt-5.4-mini with one click");
+
+    crate::desktop::app_settings::AppSettings {
+        language: Some(crate::desktop::ui_language::UiLanguage::Id),
+        ..crate::desktop::app_settings::AppSettings::default()
+    }
+    .save(&fixture.db)
+    .unwrap();
+    let looped = fixture.finished_run(&agent, RunTrigger::Schedule, RunStatus::Failed, &closed_model_events(true));
+    let report = failed_run_report(&fixture.db, &looped.id).unwrap();
+    assert_eq!(report.title, "OpenAI sudah menutup gpt-4o-mini pada 14 Januari 2027");
+    assert!(report.explanation.contains("Aplikasi menyarankan gpt-5.4-mini"), "{}", report.explanation);
+    assert!(!report.explanation.contains("shut down the model"), "no English in Indonesian: {}", report.explanation);
+}

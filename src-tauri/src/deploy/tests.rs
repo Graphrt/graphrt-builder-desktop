@@ -203,7 +203,7 @@ fn compatibility_and_the_model_fix_make_a_new_version() {
     let fix = report.items[0].fix.clone().unwrap();
     let agent = harness.service.apply_model_fix(&harness.agent.id, &fix).unwrap();
     assert_eq!(agent.current_version, harness.agent.current_version + 1);
-    assert!(agent.flow_yaml.contains("openai") && agent.flow_yaml.contains("gpt-4o-mini"));
+    assert!(agent.flow_yaml.contains("openai") && agent.flow_yaml.contains("gpt-5.4-mini"));
     let after = harness.service.check_compatibility(&agent, &[], false).unwrap();
     assert!(after.ready, "{:?}", after.items);
     assert!(harness.service.apply_model_fix(&agent.id, &CompatibilityFix::SwitchWhatsAppToCloud).is_err());

@@ -54,8 +54,12 @@ const INFO: CliInfo = CliInfo {
     install_url: "https://github.com/google-gemini/gemini-cli",
     provider_name: "gemini-cli",
     enabled_setting_key: "local_cli_enabled.gemini-cli",
-    sign_in_hint: "open Terminal, run `gemini` and sign in with Google",
-    plan_name: "Google",
+    // Since 2026-06-18 Gemini CLI takes only a Gemini Code Assist Standard or Enterprise licence or a paid API key
+    // (README of google-gemini/gemini-cli, read 2026-12-29); free Google accounts and AI Pro or Ultra moved away.
+    sign_in_hint: "Gemini CLI works only with a Gemini Code Assist Standard or Enterprise licence, or a paid Gemini \
+                   API or Vertex AI key: open Terminal, run `gemini` and sign in with the Google account of that \
+                   licence, or set GEMINI_API_KEY (or the Vertex AI settings)",
+    plan_name: "Gemini Code Assist or Gemini API",
 };
 
 /// Policy file in the working directory denying every tool.

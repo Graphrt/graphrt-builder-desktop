@@ -163,6 +163,37 @@ sentences that answer it, or ask what they meant, in their language.";
 ///
 /// `description` is the job; `plugin_guide` is the plugin section for it (see
 /// `plugins::plugin_prompt`, empty for none).
+/// `example` with every model its vendor shut down or will shut down (`model_lifecycle`) named by its replacement,
+/// so the builder's examples never show a model a new agent should not get. The example files keep their names:
+/// many tests read them.
+pub(super) fn with_current_models(example: &str) -> String {
+    let mut names: Vec<(&str, &str)> = crate::model_lifecycle::listed_names().collect();
+    // Longer names first, so `gpt-4o-mini` is not read as `gpt-4o`.
+    names.sort_by_key(|(_, name)| std::cmp::Reverse(name.len()));
+    let mut text = example.to_owned();
+    for (provider, name) in names {
+        let Some(closing) = crate::model_lifecycle::closing(provider, name, crate::model_lifecycle::today()) else {
+            continue;
+        };
+        let pattern = format!("name: {name}");
+        let mut out = String::with_capacity(text.len());
+        let mut rest = text.as_str();
+        while let Some(position) = rest.find(&pattern) {
+            let after = &rest[position + pattern.len()..];
+            let whole = !after.starts_with(|next: char| next.is_ascii_alphanumeric() || next == '-' || next == '.');
+            out.push_str(&rest[..position]);
+            out.push_str(if whole { "name: " } else { &pattern });
+            if whole {
+                out.push_str(&closing.replacement);
+            }
+            rest = after;
+        }
+        out.push_str(rest);
+        text = out;
+    }
+    text
+}
+
 pub(super) fn build_system_prompt(model: &ModelChoice, description: &str) -> String {
     system_prompt(model, description)
 }
@@ -253,14 +284,17 @@ fn system_prompt(model: &ModelChoice, job: &str) -> String {
     let rules = if with_sources { format!("{rules}\n{}", PROVENANCE_GUIDE.trim()) } else { rules };
     let rules = append_local_cli_guide(rules, model);
     let report_example = if is_report {
-        format!("\n# Example: a monthly report from data files\n```yaml\n{}\n```\n", EXAMPLE_REPORT.trim_end())
+        format!(
+            "\n# Example: a monthly report from data files\n```yaml\n{}\n```\n",
+            with_current_models(EXAMPLE_REPORT.trim_end())
+        )
     } else {
         String::new()
     };
     let sources_example = if with_sources {
         format!(
             "\n# Example: a summary of figures, each with its source\n```yaml\n{}\n```\n",
-            EXAMPLE_FIGURES_WITH_SOURCES.trim_end()
+            with_current_models(EXAMPLE_FIGURES_WITH_SOURCES.trim_end())
         )
     } else {
         String::new()
@@ -273,8 +307,8 @@ fn system_prompt(model: &ModelChoice, job: &str) -> String {
          # Example: find businesses and message each one after approval\n```yaml\n{approval_loop}\n```\n\
          {report_example}{sources_example}",
         guide = flow::workflow_format_guide().trim_end(),
-        simple_answer = EXAMPLE_SIMPLE_ANSWER.trim_end(),
-        approval_loop = approval_loop_example().trim_end(),
+        simple_answer = with_current_models(EXAMPLE_SIMPLE_ANSWER.trim_end()),
+        approval_loop = with_current_models(approval_loop_example().trim_end()),
     )
 }
 
@@ -440,7 +474,7 @@ pub(super) fn build_request(
             "{request}\n\nA working chatbot to start from: keep its shape (one `answer` step per branch, each \
              reading the step right before it, and the hand-off steps exactly as written), and change the \
              classes, facts and wording to this job:\n```yaml\n{}\n```\n\n{CHATBOT_BRIEF_LINES}",
-            EXAMPLE_CHATBOT.trim_end()
+            with_current_models(EXAMPLE_CHATBOT.trim_end())
         ),
         AgentKind::Task | AgentKind::Chain | AgentKind::Team => request,
     }
@@ -578,6 +612,40 @@ mod tests {
         assert!(context.contains("one plain `SELECT`") && context.contains("`params`"), "{context}");
         let other = request_context(&[], &TrustedHosts::none(), "Plugin `slack`: `slack.post_message`");
         assert!(!other.contains("plain `SELECT`"), "{other}");
+    }
+
+    #[test]
+    fn the_builder_prompt_names_no_model_that_is_shut_down_or_closing() {
+        let mentions = |text: &str| -> Vec<String> {
+            crate::model_lifecycle::listed_names()
+                .filter(|(_, name)| {
+                    text.match_indices(name).any(|(at, _)| {
+                        let before = text[..at].chars().last();
+                        let after = text[at + name.len()..].chars().next();
+                        let part =
+                            |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.');
+                        !part(before) && !part(after)
+                    })
+                })
+                .map(|(provider, name)| format!("{provider}/{name}"))
+                .collect()
+        };
+        let model = ModelChoice { provider: crate::credentials::ModelProvider::Openai, name: "gpt-5.4-mini".into() };
+        let prompt = build_system_prompt(
+            &model,
+            "Write a monthly sales report from my data files, with the source of each figure",
+        );
+        assert!(mentions(&prompt).is_empty(), "{:?}", mentions(&prompt));
+        for example in [
+            EXAMPLE_SIMPLE_ANSWER,
+            EXAMPLE_OUTREACH_LOOP,
+            EXAMPLE_CHATBOT,
+            EXAMPLE_REPORT,
+            EXAMPLE_FIGURES_WITH_SOURCES,
+        ] {
+            assert!(mentions(&with_current_models(example)).is_empty());
+        }
+        assert!(with_current_models(EXAMPLE_SIMPLE_ANSWER).contains("name: gpt-5.4-mini"));
     }
 
     #[test]

@@ -5,18 +5,23 @@ import type { FlowInput, FlowStep } from '../types'
  * history in the browser preview show something close to what the desktop stores.
  */
 
-const sampleModelLines = ['      model: { provider: openai, name: gpt-4o-mini }', '      prompt: "{{#start.offer#}}"']
+/** The model of a sample model step when its version names none: what agents were built with before 2027. */
+const sampleDefaultStepModel = 'gpt-4o-mini'
+
+function sampleModelLines(model: string): string[] {
+  return [`      model: { provider: openai, name: ${model} }`, '      prompt: "{{#start.offer#}}"']
+}
 
 function quoteYaml(text: string): string {
   return JSON.stringify(text)
 }
 
-function renderNodeSpecificLines(flowStep: FlowStep, inputs: FlowInput[]): string[] {
+function renderNodeSpecificLines(flowStep: FlowStep, inputs: FlowInput[], models: Record<string, string>): string[] {
   switch (flowStep.nodeType) {
     case 'start':
       return ['      variables:', ...inputs.map((input) => `        - { variable: ${input.name}, type: text-input, required: ${input.required} }`)]
     case 'llm':
-      return sampleModelLines
+      return sampleModelLines(models[flowStep.id] ?? sampleDefaultStepModel)
     case 'human-input':
       return ['      actions:', '        - { id: approve, title: Approve, outcome: approve }', '        - { id: skip, title: Skip, outcome: reject }']
     case 'http-request':
@@ -33,7 +38,7 @@ function findParentIterationId(steps: FlowStep[], stepIndex: number): string | n
   return null
 }
 
-function renderNode(flowStep: FlowStep, steps: FlowStep[], stepIndex: number, inputs: FlowInput[]): string[] {
+function renderNode(flowStep: FlowStep, steps: FlowStep[], stepIndex: number, inputs: FlowInput[], models: Record<string, string>): string[] {
   const parentId = flowStep.depth > 0 ? findParentIterationId(steps, stepIndex) : null
   const nodeLines = [
     `    - id: ${flowStep.id}`,
@@ -41,7 +46,7 @@ function renderNode(flowStep: FlowStep, steps: FlowStep[], stepIndex: number, in
     `      title: ${quoteYaml(flowStep.title)}`,
     `      desc: ${quoteYaml(flowStep.detail)}`,
     ...(parentId ? [`      parent: ${parentId}`] : []),
-    ...renderNodeSpecificLines(flowStep, inputs),
+    ...renderNodeSpecificLines(flowStep, inputs, models),
   ]
   if (flowStep.nodeType === 'iteration') {
     nodeLines.push('', `    - id: ${flowStep.id}_start`, '      type: iteration-start', `      parent: ${flowStep.id}`)
@@ -66,10 +71,11 @@ function renderEdges(steps: FlowStep[]): string[] {
  * @param agentName - Agent name, written as the document `name` (string)
  * @param steps - Steps in order; depth-1 steps belong to the iteration before them (FlowStep[])
  * @param inputs - Inputs of the start node (FlowInput[])
+ * @param models - OpenAI model per model step id; the others use gpt-4o-mini (Record<string, string>)
  * @returns The workflow document as YAML text (string)
  */
-export function renderSampleFlowYaml(agentName: string, steps: FlowStep[], inputs: FlowInput[]): string {
-  const nodeBlocks = steps.map((flowStep, stepIndex) => renderNode(flowStep, steps, stepIndex, inputs).join('\n'))
+export function renderSampleFlowYaml(agentName: string, steps: FlowStep[], inputs: FlowInput[], models: Record<string, string> = {}): string {
+  const nodeBlocks = steps.map((flowStep, stepIndex) => renderNode(flowStep, steps, stepIndex, inputs, models).join('\n'))
   return [
     'version: "1"',
     `name: ${quoteYaml(agentName)}`,

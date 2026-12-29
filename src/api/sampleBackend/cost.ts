@@ -32,7 +32,7 @@ export const sampleCostBackend = {
         testCost: span(8, 15, 40),
         limit: 5000,
         candidates: [
-          { model: 'gpt-4o-mini', calls: 11, testCost: span(3, 6, 15), savesPerRun: 330, selected: true, skipped: null },
+          { model: 'gpt-6-luna', calls: 11, testCost: span(1, 3, 8), savesPerRun: 330, selected: true, skipped: null },
           { model: 'gpt-5.4-mini', calls: 11, testCost: span(5, 9, 25), savesPerRun: 250, selected: true, skipped: null },
           { model: 'gpt-5.4-nano', calls: 11, testCost: span(1, 3, 8), savesPerRun: 380, selected: false, skipped: 'over the limit of the test' },
         ],
@@ -47,7 +47,7 @@ export const sampleCostBackend = {
       tried: models,
       models: models.map((model) => ({ model, outcome: 'finished' as const, step: null, message: null, unlikeRecordedRun: false, answered: true, compared: true })),
       steps: [
-        { step: 'write_message', fromModel: 'gpt-5.4', toModel: models[0] ?? 'gpt-4o-mini', switch: true, summary: `move write_message from gpt-5.4 to ${models[0] ?? 'gpt-4o-mini'}: saves Rp 330 per run, same quality on the recorded run`, savesPerRun: 330 },
+        { step: 'write_message', fromModel: 'gpt-5.4', toModel: models[0] ?? 'gpt-6-luna', switch: true, summary: `move write_message from gpt-5.4 to ${models[0] ?? 'gpt-6-luna'}: saves Rp 330 per run, same quality on the recorded run`, savesPerRun: 330 },
         { step: 'search_summary', fromModel: 'gpt-5.4', toModel: null, switch: false, summary: 'keep search_summary on gpt-5.4: the answers could not be proven the same', savesPerRun: 0 },
       ],
       savesPerRun: 330,

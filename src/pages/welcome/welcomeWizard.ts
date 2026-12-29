@@ -103,17 +103,22 @@ export function recommendApproach({ statuses, isOllamaRunning }: WizardDetection
   if (tools.some((provider) => isToolSignedIn(statuses, provider))) return 'existing-account'
   if (isOllamaRunning === null) return null
   if (isOllamaRunning) return 'private-model'
-  if (tools.length > 0) return 'existing-account'
+  // Gemini CLI alone says nothing about an account: since 18 June 2026 it needs a licence or a paid key the app
+  // cannot see, so it is never the recommendation by itself.
+  if (tools.some((provider) => provider !== 'gemini-cli')) return 'existing-account'
   return 'company-key'
 }
 
 /**
  * Plain name of the account a local CLI uses: "your Claude account". OpenCode can be
- * signed in to several providers, so it gets its own wording.
+ * signed in to several providers and Gemini CLI takes only a Code Assist licence or a paid
+ * API key, so both get their own wording.
  */
 export function describeAccount(provider: LocalCliProvider): string {
   const t = messages().welcome
   if (provider === 'opencode-cli') return t.accountOpenCode
+  // Google ended Gemini CLI for free, AI Pro and Ultra accounts on 18 June 2026.
+  if (provider === 'gemini-cli') return t.accountGeminiCli
   return t.account(localCliPlanNames[provider])
 }
 

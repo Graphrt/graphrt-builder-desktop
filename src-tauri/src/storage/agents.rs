@@ -316,7 +316,9 @@ fn prepared_flow(flow_yaml: &str) -> AppResult<String> {
     if flow_yaml.trim().is_empty() {
         return Err(AppError::InvalidInput("agent flow must not be empty".into()));
     }
-    crate::flow::migration::upgraded_flow_yaml(flow_yaml)
+    let upgraded = crate::flow::migration::upgraded_flow_yaml(flow_yaml)?;
+    // Every saved step keeps only settings its model takes (`model_rules`), whoever wrote the document.
+    Ok(crate::agent_graph::model_fit::fit_document(&upgraded).0)
 }
 
 /// Rewrites stored flows (current and every version) still in an older document

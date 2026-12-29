@@ -75,6 +75,11 @@ describe('recommendApproach', () => {
     expect(recommendApproach({ statuses: [cliStatus('codex-cli', true)], isOllamaRunning: false })).toBe('existing-account')
   })
 
+  it('never recommends the existing account for Gemini CLI alone: it needs a licence or a paid key the app cannot see', () => {
+    expect(recommendApproach({ statuses: [cliStatus('gemini-cli', true)], isOllamaRunning: false })).toBe('company-key')
+    expect(recommendApproach({ statuses: [cliStatus('gemini-cli', true), cliStatus('codex-cli', true)], isOllamaRunning: false })).toBe('existing-account')
+  })
+
   it('falls back to a company key when nothing is found', () => {
     expect(recommendApproach({ statuses: nothingInstalled, isOllamaRunning: false })).toBe('company-key')
   })
