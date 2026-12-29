@@ -112,7 +112,7 @@ describe('sample builder backend', () => {
 
   it('saves a revision as a new version and names the changed steps', async () => {
     const progressUpdates: BuildProgress[] = []
-    const revision = await sampleBuilderBackend.reviseAgent('maps-leads', 'Make it shorter and wait 45 seconds', (progress) => progressUpdates.push(progress))
+    const revision = await sampleBuilderBackend.reviseAgent('maps-leads', 'Make it shorter and wait 45 seconds', 'typed', (progress) => progressUpdates.push(progress))
     expect(revision.agent.currentVersion).toBe(8)
     expect(revision.changedStepIds).toEqual(['write_message', 'send_whatsapp'])
     expect(revision.summary).toBe('Changed 2 steps: Write a short message, Send WhatsApp')
@@ -128,7 +128,7 @@ describe('sample builder backend', () => {
   })
 
   it('adds a review filter inside the loop', async () => {
-    const revision = await sampleBuilderBackend.reviseAgent('maps-leads', 'Skip places with fewer than 80 reviews', () => {})
+    const revision = await sampleBuilderBackend.reviseAgent('maps-leads', 'Skip places with fewer than 80 reviews', 'typed', () => {})
     expect(revision.changedStepIds).toEqual(['skip_few_reviews'])
     expect(revision.explanation).toBe('I added “Skip places with fewer than 80 reviews” so the agent only goes on with the places you want.')
     const flowSummary = await sampleBuilderBackend.getFlowSummary('maps-leads')
@@ -136,10 +136,10 @@ describe('sample builder backend', () => {
   })
 
   it('applies any other instruction to the first model step', async () => {
-    const revision = await sampleBuilderBackend.reviseAgent('morning-digest', 'Use a friendly tone', () => {})
+    const revision = await sampleBuilderBackend.reviseAgent('morning-digest', 'Use a friendly tone', 'typed', () => {})
     expect(revision.changedStepIds).toEqual(['pick_important'])
-    await expectBackendError(sampleBuilderBackend.reviseAgent('morning-digest', ' ', () => {}), 'invalid_input')
-    await expectBackendError(sampleBuilderBackend.reviseAgent('nope', 'x', () => {}), 'not_found')
+    await expectBackendError(sampleBuilderBackend.reviseAgent('morning-digest', ' ', 'typed', () => {}), 'invalid_input')
+    await expectBackendError(sampleBuilderBackend.reviseAgent('nope', 'x', 'typed', () => {}), 'not_found')
   })
 })
 

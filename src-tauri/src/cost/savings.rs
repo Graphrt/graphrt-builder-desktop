@@ -1,10 +1,14 @@
 //! `graphrt savings`: which model steps a cheaper model serves just as well.
 //!
 //! 1. [`plan`]: the router names the cheaper models worth trying and what the test costs. Nothing
-//!    runs and nothing is spent.
-//! 2. [`try_models`]: only after the person confirmed the cost, the recorded run is played again
-//!    on each chosen model (tool and data calls come from the recording, only the model steps call
-//!    the candidate), and the router compares the answers with the recorded ones, with no model.
+//!    runs and nothing is spent. Only model names and the size of each call are sent
+//!    ([`super::outgoing::sizes_only`]).
+//! 2. [`try_models`]: only after the person saw what is sent and to whom, and agreed, the recorded
+//!    run is played again on each chosen model. Calls the recording has with the same input are
+//!    served from it, every other call is made for real: the model steps call the candidate, and
+//!    a later step whose input changed because the candidate wrote something else (a plugin, a web
+//!    request, a message) runs for real too. Then the router compares the answers with the recorded
+//!    ones, with no model ([`super::outgoing::for_comparison`]).
 //! 3. The person applies a switch with a button that changes the agent's document
 //!    ([`crate::agent_graph::node_models`]), after confirming.
 //!
@@ -17,6 +21,7 @@ use graphrt_record::{Kind, Recording};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use super::outgoing::{candidate_for_comparison, for_comparison, model_calls, sizes_only};
 use super::router::PriceSource;
 use super::Rupiah;
 use crate::agent_graph::node_models::{model_steps, with_models, ModelSwitch};
@@ -118,7 +123,7 @@ pub async fn plan(
         AppError::InvalidInput("this run called no model, so there is nothing to make cheaper".into())
     })?;
     let body = json!({
-        "recording": recording_text,
+        "recording": sizes_only(&model_calls(&recording)),
         "max_test_cost_idr": max_test_cost_idr,
         "max_candidates": max_candidates,
     });
@@ -231,13 +236,39 @@ fn read_file(path: &Path) -> AppResult<String> {
         .map_err(|error| AppError::Internal(format!("could not read {}: {error}", path.display())))
 }
 
-/// Plays the recorded run on each of `models` (this makes real model calls and spends money: the
-/// person confirmed the plan's cost first) and asks the router which steps to move.
+/// The body of `POST /savings/recommend`: the original run and each candidate's calls on its own
+/// model, in the reduced form of [`super::outgoing`], with `secrets` taken out once more. No judge
+/// is asked for: the router compares by fixed rules, and steps it cannot decide stay as they are.
+pub fn recommend_body(original: &Recording, tried: &[(String, Recording)], secrets: &[String]) -> Value {
+    let candidates: Vec<Value> = tried
+        .iter()
+        .map(|(model, candidate)| {
+            json!({"model": model, "recording": candidate_for_comparison(&model_calls(candidate), model, secrets)})
+        })
+        .collect();
+    json!({"original": for_comparison(&model_calls(original), secrets), "candidates": candidates})
+}
+
+/// The refusal of a test the person did not agree to.
+pub fn without_consent() -> AppError {
+    AppError::InvalidInput(
+        "trying cheaper models runs the agent again and sends its answers to the Graphrt router: agree to it first"
+            .into(),
+    )
+}
+
+/// Plays the recorded run on each of `models` (this makes real model calls and spends money) and
+/// asks the router which steps to move. `consent` says the person saw what is sent and to whom,
+/// and agreed; without it nothing runs and nothing is sent.
 ///
 /// # Errors
-/// `InvalidInput` when nothing was chosen or the workflow has no model step; `NotFound` for a run
-/// without a recording; `Model` when the router cannot answer or no model could run the workflow.
-pub async fn try_models(trial: Trial<'_>, models: &[String]) -> AppResult<SavingsAdvice> {
+/// `InvalidInput` without `consent`, when nothing was chosen or the workflow has no model step;
+/// `NotFound` for a run without a recording; `Model` when the router cannot answer or no model
+/// could run the workflow.
+pub async fn try_models(trial: Trial<'_>, models: &[String], consent: bool) -> AppResult<SavingsAdvice> {
+    if !consent {
+        return Err(without_consent());
+    }
     if models.is_empty() {
         return Err(AppError::InvalidInput("choose at least one model to try".into()));
     }
@@ -278,7 +309,9 @@ pub async fn try_models(trial: Trial<'_>, models: &[String]) -> AppResult<Saving
         };
         match outcome {
             Ok(observation) if observation.succeeded => {
-                tried.push(json!({"model": model, "recording": read_file(&copy)?}));
+                let text = read_file(&copy)?;
+                let candidate = Recording::parse(&text).map_err(|error| AppError::Internal(error.to_string()))?;
+                tried.push((model.clone(), candidate));
             }
             Ok(observation) => {
                 let why = observation
@@ -297,10 +330,8 @@ pub async fn try_models(trial: Trial<'_>, models: &[String]) -> AppResult<Saving
             left_out.join("; ")
         )));
     }
-    let names: Vec<String> = tried.iter().map(|t| text(t, "model")).collect();
-    // The router may offer a judge for answers it cannot decide by itself; it is never asked for
-    // here, so nothing more is spent: those steps stay as they are.
-    let request = json!({"original": original, "candidates": tried, "judge": {}});
+    let names: Vec<String> = tried.iter().map(|(model, _)| model.clone()).collect();
+    let request = recommend_body(&recording, &tried, &trial.secrets);
     let answer = trial.prices.post("savings/recommend", &request).await?;
     Ok(read_advice(trial.run_id, &provider, names, left_out, &answer))
 }

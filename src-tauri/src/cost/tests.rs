@@ -5,7 +5,7 @@ use std::sync::Mutex;
 use super::declared::declared_calls;
 use super::estimate::estimate;
 use super::router::PriceSource;
-use super::savings::{plan, read_advice, switches_for};
+use super::savings::{plan, read_advice, recommend_body, switches_for, try_models, Trial};
 use crate::error::AppResult;
 
 /// Answers every call with the next canned answer and keeps what was asked.
@@ -88,30 +88,279 @@ fn a_step_whose_model_is_a_variable_is_listed_not_priced() {
 }
 
 #[tokio::test]
-async fn the_estimate_of_a_document_asks_the_router_for_each_model_step() {
+async fn the_estimate_of_a_document_sends_no_step_name_and_names_the_rows_by_position() {
     let answer = json!({
         "basis": "declared",
-        "calls": [{"node": "extract", "model": "gpt-5.4", "count": 1, "cost": span(20, 45, 120)}],
-        "total": span(20, 45, 120),
+        "calls": [
+            {"node": "call-1", "model": "gpt-5.4", "count": 1, "cost": span(20, 45, 120)},
+            {"node": "call-2", "model": "claude-sonnet-5-5", "count": 4, "cost": span(5, 10, 30)},
+        ],
+        "total": span(25, 55, 150),
     });
     let stub = Stub::new(vec![answer]);
     let result = estimate(&stub, FLOW, None, None).await.unwrap();
     assert!(!result.from_recording);
-    assert_eq!((result.total.low, result.total.expected, result.total.high), (20, 45, 120));
-    assert_eq!(result.steps[0].step, "extract");
+    assert_eq!((result.total.low, result.total.expected, result.total.high), (25, 55, 150));
+    let steps: Vec<(&str, u64)> = result.steps.iter().map(|step| (step.step.as_str(), step.calls)).collect();
+    assert_eq!(steps, [("extract", 1), ("agent", 4)]);
     let asked = stub.asked.lock().unwrap();
     assert_eq!(asked[0].0, "estimate");
-    assert_eq!(asked[0].1["calls"].as_array().unwrap().len(), 2);
+    let calls = asked[0].1["calls"].as_array().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|call| call.get("node").is_none()), "{calls:?}");
+    assert!(!asked[0].1.to_string().contains("extract"));
+}
+
+/// A recording as Graphrt writes it, with a marker word in every field that holds text of the run.
+const MARKED: &[&str] = &[
+    r#"{"graphrt_recording":1,"created_by":"graphrt desktop MARKversion"}"#,
+    r#"{"seq":1,"kind":"model","node":"MARKnode","target":"openai","input":{"model":"gpt-5.4","max_tokens":400,"temperature":0.2,"messages":[{"role":"system","content":[{"type":"text","text":"MARKsystem"}]},{"role":"user","content":[{"type":"text","text":"MARKuser"},{"type":"image_url","image_url":{"url":"https://MARKimage.test/a.png"}}]}],"tools":[{"name":"MARKtoolspec","description":"MARKtoolspec finds","parameters":{"type":"object"}}]},"output":{"deltas":[{"reasoning":"MARKreason"},{"provider_state":{"id":"MARKstate"}},{"text":"MARKanswer one"},{"tool_call":{"index":0,"id":"call_MARKid","name":"MARKtoolname","arguments":"{\"q\":\"MARKtool"}},{"tool_call":{"index":0,"arguments":"args\"}"}},{"usage":{"prompt_tokens":120,"completion_tokens":3,"total_tokens":123}},{"usage":{"prompt_tokens":100,"completion_tokens":8}},{"warning":"MARKwarning"},{"finish":"tool_calls"}]},"ms":900}"#,
+    r#"{"seq":2,"kind":"tool","node":"MARKnode","target":"search/MARKtoolname","input":{"arguments":{"q":"MARKtoolargs"}},"output":{"text":"MARKtoolresult","is_error":false}}"#,
+    r#"{"seq":3,"kind":"node","node":"MARKpluginstep","target":"http-request","input":{"type":"http-request","config":{"url":"https://MARKurl.test/orders"},"inputs":{}},"output":{"outputs":{"body":"MARKplugin"}}}"#,
+    r#"{"seq":4,"kind":"embedding","target":"MARKembedder","input":{"model":"text-embedding-3-small","texts":["MARKembedded"]},"output":{"vectors":[[0.1]],"tokens":3}}"#,
+    r#"{"seq":5,"kind":"model","target":"openai","input":{"model":"gpt-4o-mini","messages":[{"role":"user","content":"MARKsecond é日本","id":"MARKmsgid"}]},"output":{"deltas":[{"text":"MARKanswer two"}]}}"#,
+];
+
+fn marked() -> String {
+    MARKED.join("\n")
+}
+
+fn two_rows() -> Value {
+    json!({
+        "basis": "recording",
+        "calls": [
+            {"node": "call-1", "model": "gpt-5.4", "count": 1, "cost": span(1, 2, 3)},
+            {"node": "call-2", "model": "gpt-4o-mini", "count": 1, "cost": span(4, 5, 6)},
+        ],
+        "total": span(5, 7, 9),
+    })
+}
+
+fn posted_recording_lines(body: &Value) -> Vec<Value> {
+    body["recording"].as_str().unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect()
 }
 
 #[tokio::test]
-async fn the_estimate_of_a_recording_sends_the_recording_and_says_so() {
-    let stub = Stub::new(vec![json!({"basis": "recording", "calls": [], "total": span(1, 2, 3)})]);
-    let result = estimate(&stub, FLOW, Some("{\"graphrt_recording\":1}"), Some("openai/gpt-4o-mini")).await.unwrap();
+async fn the_estimate_of_a_recording_sends_no_word_of_the_run() {
+    let stub = Stub::new(vec![two_rows()]);
+    let result = estimate(&stub, FLOW, Some(&marked()), None).await.unwrap();
     assert!(result.from_recording);
     let asked = stub.asked.lock().unwrap();
-    assert_eq!(asked[0].1["recording"], "{\"graphrt_recording\":1}");
+    let body = asked[0].1.to_string();
+    assert!(!body.contains("MARK"), "{body}");
+    // The step names come from this side, by position.
+    let steps: Vec<&str> = result.steps.iter().map(|step| step.step.as_str()).collect();
+    assert_eq!(steps, ["MARKnode", "call-5"]);
+}
+
+#[tokio::test]
+async fn the_plan_sends_no_word_of_the_run() {
+    let answer = json!({"model_calls": 2, "run_cost": span(1, 2, 3), "budget_idr": 5000, "candidates": [], "test_cost": span(0, 0, 0)});
+    let stub = Stub::new(vec![answer]);
+    plan(&stub, "run-1", &marked(), 5000, 3).await.unwrap();
+    let asked = stub.asked.lock().unwrap();
+    let body = asked[0].1.to_string();
+    assert!(!body.contains("MARK"), "{body}");
+}
+
+#[tokio::test]
+async fn the_estimate_and_the_plan_send_the_same_lines_built_by_the_router_rules() {
+    let answer = json!({"model_calls": 2, "run_cost": span(1, 2, 3), "budget_idr": 5000, "candidates": [], "test_cost": span(0, 0, 0)});
+    let stub = Stub::new(vec![two_rows(), answer]);
+    estimate(&stub, FLOW, Some(&marked()), None).await.unwrap();
+    plan(&stub, "run-1", &marked(), 5000, 3).await.unwrap();
+    let asked = stub.asked.lock().unwrap();
+    assert_eq!(asked[0].1["recording"], asked[1].1["recording"]);
+    let lines = posted_recording_lines(&asked[0].1);
+    // The largest of each usage figure over the call (not the last piece), with its output limit.
+    let with_usage = json!({"kind": "model", "input": {"model": "gpt-5.4", "max_tokens": 400},
+        "output": {"deltas": [{"usage": {"prompt_tokens": 120, "completion_tokens": 8}}]}});
+    // No usage and no output limit: a filler as long as the prompt, in characters and not bytes
+    // ("MARKsecond é日本" is 14 characters and 19 bytes), without the values of role, type and id.
+    let without_usage = json!({"kind": "model", "input": {"model": "gpt-4o-mini", "messages": "x".repeat(14)},
+        "output": {"deltas": []}});
+    assert_eq!(lines, [json!({"graphrt_recording": 1}), with_usage, without_usage]);
+}
+
+#[tokio::test]
+async fn a_model_override_is_kept_as_the_top_level_field() {
+    let stub = Stub::new(vec![two_rows()]);
+    estimate(&stub, FLOW, Some(&marked()), Some("openai/gpt-4o-mini")).await.unwrap();
+    let asked = stub.asked.lock().unwrap();
     assert_eq!(asked[0].1["model"], "gpt-4o-mini");
+}
+
+#[tokio::test]
+async fn two_calls_of_one_step_stay_two_rows() {
+    let line = r#"{"seq":1,"kind":"model","node":"extract","target":"openai","input":{"model":"gpt-5.4"},"output":{"deltas":[{"usage":{"prompt_tokens":10,"completion_tokens":2}}]}}"#;
+    let recording = format!("{{\"graphrt_recording\":1}}\n{line}\n{}", line.replace("\"seq\":1", "\"seq\":2"));
+    let stub = Stub::new(vec![two_rows()]);
+    let result = estimate(&stub, FLOW, Some(&recording), None).await.unwrap();
+    let steps: Vec<&str> = result.steps.iter().map(|step| step.step.as_str()).collect();
+    assert_eq!(steps, ["extract", "extract"]);
+    assert_eq!(posted_recording_lines(&stub.asked.lock().unwrap()[0].1).len(), 3);
+}
+
+#[tokio::test]
+async fn an_answer_with_another_number_of_calls_is_an_error() {
+    let mut answer = two_rows();
+    answer["calls"].as_array_mut().unwrap().pop();
+    let stub = Stub::new(vec![answer]);
+    let refused = estimate(&stub, FLOW, Some(&marked()), None).await;
+    assert!(matches!(refused, Err(crate::error::AppError::Model(_))), "{refused:?}");
+}
+
+#[tokio::test]
+async fn a_recording_that_cannot_be_read_sends_nothing() {
+    let stub = Stub::new(Vec::new());
+    let refused = estimate(&stub, FLOW, Some("{\"graphrt_recording\":1}\nnot json MARKsecret"), None).await;
+    assert!(refused.is_err());
+    let refused = plan(&stub, "run-1", "not a recording", 5000, 3).await;
+    assert!(refused.is_err());
+    assert!(stub.asked.lock().unwrap().is_empty());
+}
+
+fn recording_of(lines: &[&str]) -> graphrt_record::Recording {
+    let text =
+        std::iter::once(r#"{"graphrt_recording":1}"#).chain(lines.iter().copied()).collect::<Vec<_>>().join("\n");
+    graphrt_record::Recording::parse(&text).unwrap()
+}
+
+#[test]
+fn the_comparison_sends_the_answers_tools_and_step_names_and_nothing_else() {
+    let original = graphrt_record::Recording::parse(&marked()).unwrap();
+    let body = recommend_body(&original, &[("gpt-4o-mini".to_owned(), original.clone())], &[]);
+    let text = body.to_string();
+    for sent in ["MARKanswer one", "MARKanswer two", "MARKtoolname", "MARKtoolargs", "MARKnode"] {
+        assert!(text.contains(sent), "{sent} is compared: {text}");
+    }
+    for kept in [
+        "MARKsystem",
+        "MARKuser",
+        "MARKimage",
+        "MARKtoolspec",
+        "MARKreason",
+        "MARKstate",
+        "MARKid",
+        "MARKwarning",
+        "MARKtoolresult",
+        "MARKpluginstep",
+        "MARKplugin",
+        "MARKurl",
+        "MARKembed",
+        "MARKsecond",
+        "MARKmsgid",
+        "MARKversion",
+    ] {
+        assert!(!text.contains(kept), "{kept} must not be sent: {text}");
+    }
+    assert!(body.get("judge").is_none());
+    // A call without usage carries its output limit and a filler, so the router prices it as before.
+    let original_lines: Vec<Value> =
+        body["original"].as_str().unwrap().lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    assert_eq!(original_lines[2]["seq"], 5);
+    assert_eq!(original_lines[2]["input"]["messages"], "x".repeat(14));
+    assert_eq!(
+        original_lines[1]["output"]["deltas"][1],
+        json!({"tool_call": {"index": 0, "name": "MARKtoolname", "arguments": "{\"q\":\"MARKtoolargs\"}"}})
+    );
+}
+
+#[test]
+fn a_candidate_sends_only_its_own_model_calls_also_a_step_that_already_used_it() {
+    let first = r#"{"seq":1,"kind":"model","node":"a","target":"openai","input":{"model":"gpt-5.4"},"output":{"deltas":[{"text":"long answer"},{"usage":{"prompt_tokens":10,"completion_tokens":2}}]}}"#;
+    let second = r#"{"seq":2,"kind":"model","node":"b","target":"openai","input":{"model":"gpt-4o-mini"},"output":{"deltas":[{"text":"served from the recording"}]}}"#;
+    let new = r#"{"seq":3,"kind":"model","node":"a","target":"openai","input":{"model":"gpt-4o-mini"},"output":{"deltas":[{"text":"short answer"},{"usage":{"prompt_tokens":10,"completion_tokens":1}}]}}"#;
+    let original = recording_of(&[first, second]);
+    let candidate = recording_of(&[first, second, new]);
+    let body = recommend_body(&original, &[("openai/gpt-4o-mini".to_owned(), candidate)], &[]);
+    let lines: Vec<Value> = body["candidates"][0]["recording"]
+        .as_str()
+        .unwrap()
+        .lines()
+        .skip(1)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    let calls: Vec<(&str, &str)> =
+        lines.iter().map(|line| (line["node"].as_str().unwrap(), line["input"]["model"].as_str().unwrap())).collect();
+    assert_eq!(calls, [("b", "gpt-4o-mini"), ("a", "gpt-4o-mini")]);
+    assert!(!body.to_string().contains("long answer\"}],\"model\""), "the original call of a is in the original only");
+    assert!(lines
+        .iter()
+        .all(|line| line["input"].get("max_tokens").is_none() && line["input"].get("messages").is_none()));
+}
+
+#[test]
+fn a_saved_secret_split_over_two_streamed_pieces_is_not_sent() {
+    let secret = "sk-live-0123456789abcdef";
+    let line = format!(
+        r#"{{"seq":1,"kind":"model","node":"a","target":"openai","input":{{"model":"gpt-5.4"}},"output":{{"deltas":[{{"text":"the key is sk-live-01234"}},{{"text":"56789abcdef, keep it"}},{{"tool_call":{{"index":0,"name":"send","arguments":"{{\"key\":\"sk-live-0123"}}}},{{"tool_call":{{"index":0,"arguments":"456789abcdef\"}}"}}}}]}}}}"#
+    );
+    let original = recording_of(&[&line]);
+    let body = recommend_body(&original, &[], &[secret.to_owned()]).to_string();
+    assert!(!body.contains(secret), "{body}");
+    assert!(body.contains("keep it"));
+}
+
+#[tokio::test]
+async fn trying_cheaper_models_without_consent_posts_nothing_and_runs_nothing() {
+    use std::sync::Arc;
+    #[derive(Debug)]
+    struct NoSink;
+    impl crate::engine::RunEventSink for NoSink {
+        fn send(&self, _payload: crate::engine::RunEventPayload) {}
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(crate::storage::Database::open_in_memory().unwrap());
+    let credentials = Arc::new(crate::credentials::CredentialStore::in_memory());
+    let runs = crate::engine::RunManager::new(db.clone(), credentials, Arc::new(NoSink));
+    let store = crate::recordings::RecordingStore::new(dir.path());
+    std::fs::create_dir_all(dir.path().join("recordings")).unwrap();
+    std::fs::write(store.file_for("run-1").unwrap(), marked()).unwrap();
+    let agent = db
+        .create_agent(crate::storage::models::NewAgent {
+            name: "support".into(),
+            kind: crate::storage::models::AgentKind::Task,
+            description: "test".into(),
+            flow_yaml: FLOW.into(),
+        })
+        .unwrap();
+    let stub = Stub::new(Vec::new());
+    let trial = Trial {
+        prices: &stub,
+        runs: &runs,
+        store: &store,
+        agent: &agent,
+        flow_yaml: FLOW,
+        run_id: "run-1",
+        inputs: json!({"q": "where is my order"}),
+        files_chosen: false,
+        secrets: Vec::new(),
+    };
+    let refused = try_models(trial, &["gpt-4o-mini".to_owned()], false).await;
+    assert!(matches!(refused, Err(crate::error::AppError::InvalidInput(_))), "{refused:?}");
+    assert!(stub.asked.lock().unwrap().is_empty());
+    assert!(db.list_runs_started_since("1970-01-01T00:00:00Z", Some(&agent.id)).unwrap().is_empty());
+}
+
+/// Graphrt Studio reads a missing argument as `null`: a page without `consent` is refused before the command runs.
+#[cfg(all(feature = "studio", not(feature = "desktop")))]
+#[tokio::test]
+async fn studio_refuses_a_test_without_the_consent_argument() {
+    use crate::host::rpc::{ChannelHub, ChannelSink, RpcContext, StateRegistry};
+    use std::sync::Arc;
+    struct NoChannels;
+    impl ChannelHub for NoChannels {
+        fn open(&self, _id: &str) -> ChannelSink {
+            Arc::new(|_value| Ok(()))
+        }
+    }
+    let context = RpcContext::new(Arc::new(StateRegistry::new()), Arc::new(NoChannels));
+    let refused = crate::commands::cost::try_cheaper_models::rpc(context, json!({"runId": "run-1", "models": ["m"]}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.status, 400);
+    assert!(refused.body["message"].as_str().unwrap().contains("consent"), "{:?}", refused.body);
 }
 
 #[tokio::test]

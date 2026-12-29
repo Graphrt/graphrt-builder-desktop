@@ -5,6 +5,7 @@ import type { RunRecording } from '@/api/recordingTypes'
 import { ConfirmChangeDialog } from '@/components/ConfirmChangeDialog'
 import { Button } from '@/components/ui'
 import { toError } from '@/lib/errors'
+import { getProviderName } from '@/lib/agentDisplay'
 import { formatRupiah } from '@/lib/rupiah'
 import { useT } from '@/i18n'
 
@@ -115,9 +116,10 @@ function AdviceView({ advice, agentId }: { advice: SavingsAdvice; agentId: strin
 
 /**
  * "Could a cheaper AI model do the same job?" for a run that worked and was recorded. Step 1 shows
- * which models are worth trying and what trying costs (nothing is spent yet); step 2, after the
- * person confirmed the cost, plays the run on them; step 3 offers a button per step to move it,
- * which changes the agent after one more confirmation.
+ * which models are worth trying and what trying costs (nothing is spent yet, and only model names
+ * and the size of each call are sent, as the card says). Step 2 asks every time, saying what is
+ * sent and to whom, and only after "I agree" plays the run on them. Step 3 offers a button per step
+ * to move it, which changes the agent after one more confirmation.
  */
 export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCardProps) {
   const t = useT().runTools.cost
@@ -145,7 +147,7 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
     setState('trying')
     setError(null)
     try {
-      setAdvice(await tryCheaperModels(runId, selectedModels(plan)))
+      setAdvice(await tryCheaperModels(runId, selectedModels(plan), true))
     } catch (tryError) {
       setError(toError(tryError))
     } finally {
@@ -184,7 +186,10 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
           onConfirm={() => void tryThem()}
           onCancel={() => setState('idle')}
         >
-          <p className="m-0">{t.confirmBody(selectedModels(plan).join(', '), formatRupiah(plan.testCost.high))}</p>
+          <p className="m-0">{t.confirmBody(selectedModels(plan).join(', '), getProviderName(plan.provider), formatRupiah(plan.testCost.high))}</p>
+          <p className="m-0">{t.confirmRealSends}</p>
+          <p className="m-0">{t.confirmSends}</p>
+          <p className="m-0">{t.confirmNotSent}</p>
         </ConfirmChangeDialog>
       )}
     </section>

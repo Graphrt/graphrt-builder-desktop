@@ -1,10 +1,13 @@
 //! The plugin part of the builder's prompts, from one search: the section of the system prompt
 //! ([`prompt_guide::plugin_guide`]) and the note placed in the request ([`prompt_guide::plugin_note`]).
 //!
-//! The builder asks once per build or change ([`for_builder`]); the marketplace search answers,
-//! and when it cannot (offline, slow, switched off) the local word matcher does, with no error
-//! to the person. Installed plugins that the answer left out still come in when the document
-//! being changed uses them or the local matcher picks them.
+//! Only words the person typed may go to the marketplace search on the server
+//! ([`PluginQuery::Typed`]). Text the app writes itself (a repair after a test run, the comparison
+//! with an example result, the fix after the check against the request, a step written by hand)
+//! is matched on this computer ([`PluginQuery::Local`]). When the search cannot answer (offline,
+//! slow, switched off) the local word matcher does, with no error to the person. Installed plugins
+//! that the answer left out still come in when the document being changed uses them or the local
+//! matcher picks them.
 
 use super::active;
 use super::host::PluginState;
@@ -43,30 +46,45 @@ pub(crate) fn compose(
     }
 }
 
-/// The prompts for a build or a change. `search_text` is what is asked of the marketplace (the
-/// request, never file names; for a change, the change first), `job` is the whole job the local
-/// matcher reads, and `used` are the plugins of the document being changed.
-pub(crate) async fn for_builder(search_text: &str, job: &str, used: &[String]) -> PluginPrompt {
+/// What a search for plugins may use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PluginQuery<'a> {
+    /// Words the person typed: they may go to the marketplace search (shortened by
+    /// `plugin_search::query::condense`), when the search is switched on.
+    Typed(&'a str),
+    /// Text the app wrote itself: matched on this computer only, nothing is sent.
+    Local,
+}
+
+/// The prompts for a build or a change. `query` is what may be asked of the marketplace (only
+/// what the person typed, never file names), `job` is the whole job the local matcher reads, and
+/// `used` are the plugins of the document being changed.
+pub(crate) async fn for_builder(query: PluginQuery<'_>, job: &str, used: &[String]) -> PluginPrompt {
     let installed = active::current();
     let plugins = installed.as_ref().map(|snapshot| snapshot.plugins.as_slice()).unwrap_or_default();
     let catalog = active::current_catalog();
-    let outcome = fitting(search_text, job, SEARCH_K).await;
-    // A plugin the person names in full is listed whatever the ranking says.
-    let outcome = with_plugins_named_in_full(outcome, &format!("{search_text}\n{job}"), catalog.as_deref());
+    let outcome = fitting(query, job, SEARCH_K).await;
+    // A plugin the person names in full is listed whatever the ranking says (matched on this computer).
+    let named = match query {
+        PluginQuery::Typed(typed) => format!("{typed}\n{job}"),
+        PluginQuery::Local => job.to_owned(),
+    };
+    let outcome = with_plugins_named_in_full(outcome, &named, catalog.as_deref());
     // The checks of data a job asks for are counted with `duckdb`: listed whatever the ranking says.
     let outcome =
         SearchOutcome { hits: with_data_check_plugin(outcome.hits, job, catalog.as_deref()), source: outcome.source };
     compose(plugins, catalog.as_deref(), job, &outcome, used)
 }
 
-/// The plugins that fit `search_text`, best first, at most `k`: the marketplace search's answer, and the local word
-/// matcher over `job` when there is no search (offline, switched off, a test). The one retrieval every part of the
-/// builder asks: the prompts ([`for_builder`]), the question asked before a build and the check of a step written by
-/// hand. An answer is cached for a day, so asking the same text again sends nothing.
-pub(crate) async fn fitting(search_text: &str, job: &str, k: usize) -> SearchOutcome {
-    match active::current_search() {
-        Some(service) => service.search_plugins(search_text, k).await,
-        None => {
+/// The plugins that fit, best first, at most `k`. For [`PluginQuery::Typed`] the marketplace
+/// search's answer (an answer is normally kept for a day, so the same text is not sent again),
+/// and the local word matcher over `job` when there is no search (offline, a test) or for
+/// [`PluginQuery::Local`]. The one retrieval every part of the builder asks: the prompts
+/// ([`for_builder`]), the question asked before a build and the check of a step written by hand.
+pub(crate) async fn fitting(query: PluginQuery<'_>, job: &str, k: usize) -> SearchOutcome {
+    match (query, active::current_search()) {
+        (PluginQuery::Typed(typed), Some(service)) => service.search_plugins(typed, k).await,
+        _ => {
             let installed = active::current();
             let plugins = installed.as_ref().map(|snapshot| snapshot.plugins.as_slice()).unwrap_or_default();
             let catalog = active::current_catalog();

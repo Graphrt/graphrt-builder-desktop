@@ -375,3 +375,30 @@ async fn live_a_picture_reaches_a_real_model_as_image_input() {
     assert_eq!(result.agent.current_version, agent.current_version, "a question changes nothing");
     assert!(!result.explanation.trim().is_empty());
 }
+
+/// Item 773: a typed message with a file still asks the plugin search with the typed words only, never the name of
+/// the file; the same message written by the app asks nothing.
+#[tokio::test]
+async fn a_typed_message_with_a_file_posts_only_its_words_and_an_app_message_posts_nothing() {
+    use super::super::RequestOrigin;
+    let notes = TempFile::new("MARKgaji_karyawan.txt", b"Ani Wijaya, 4.250.000");
+    let mut posted = Vec::new();
+    for origin in [RequestOrigin::Typed, RequestOrigin::Generated] {
+        let db = Database::open_in_memory().unwrap();
+        let agent = create_agent(&db);
+        let prepared = prepare(&paths(&[&notes.path]), "Greet new customers\nUse this list", &seeing()).await.unwrap();
+        let extras = ChatExtras { origin, ..prepared.extras.clone() };
+        let mock = Arc::new(MockModel::new(vec![MockModel::text(&format!("```yaml\n{SIMPLE_ANSWER}```"))]));
+        let builder =
+            BuilderModel { model: mock.clone(), choice: seeing(), available_providers: vec!["anthropic".into()] };
+        let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+        let (fixture, service) = crate::plugins::tests::plugin_search::published_search_service();
+        crate::plugins::active::publish_search(Some(service));
+        let _ =
+            super::super::revise_agent_with_extras(&db, &builder, &agent.id, "Use this list", &extras, &|_| {}).await;
+        crate::plugins::active::publish_search(None);
+        posted.push(crate::plugins::tests::plugin_search::asked_sentences(&fixture));
+    }
+    assert_eq!(posted[0], ["Use this list"]);
+    assert!(posted[1].is_empty(), "{:?}", posted[1]);
+}

@@ -217,6 +217,8 @@ pub(crate) use served_log::line as served_log_line;
 mod input_defaults;
 mod number_format;
 mod report_text_rules;
+#[cfg(test)]
+mod request_origin_tests;
 mod revise_shape;
 #[cfg(test)]
 mod session_tests;
@@ -255,6 +257,7 @@ mod workbook_digests;
 use std::sync::Arc;
 use std::time::Instant;
 
+use crate::plugins::plugin_prompt::PluginQuery;
 use graphrt_llm::{ChatModel, ChatRequest, LlmError, Message};
 use serde::{Deserialize, Serialize};
 
@@ -423,18 +426,34 @@ pub async fn build_agent(
         .map_err(|error| offer_other_models(error, db, credentials, &builder.choice))
 }
 
+/// Who wrote a request to the builder. It decides whether the words may reach the plugin search on the server: only
+/// what the person typed may ([`crate::plugins::plugin_prompt::PluginQuery`]). Text the app writes itself (a repair
+/// after a test run, the comparison with an example result, the fix after the check against the request, a step or
+/// a member added by a button, a message the app put in the chat box) is matched on this computer. `Generated` is
+/// the default, also for a client that does not say: a caller that forgets finds fewer plugins but sends nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestOrigin {
+    /// The person typed it.
+    Typed,
+    /// The app wrote it.
+    #[default]
+    Generated,
+}
+
 /// Applies a plain-language change to an agent's flow and saves it as a new version.
 pub async fn revise_agent(
     db: &Database,
     credentials: &CredentialStore,
     agent_id: &str,
     instruction: &str,
+    origin: RequestOrigin,
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
 ) -> AppResult<RevisionResult> {
-    revise_agent_in(db, credentials, agent_id, instruction, on_progress, None).await
+    revise_agent_in(db, credentials, agent_id, instruction, origin, on_progress, None).await
 }
 
-/// [`revise_agent`] for a request typed in the chat. With `data_dir` (the app's data folder) the
+/// [`revise_agent`] for a request of the chat. With `data_dir` (the app's data folder) the
 /// two requests about files ("split it into files", "put it back in one document") are answered
 /// without a model ([`project_split`]).
 pub async fn revise_agent_in(
@@ -442,6 +461,7 @@ pub async fn revise_agent_in(
     credentials: &CredentialStore,
     agent_id: &str,
     instruction: &str,
+    origin: RequestOrigin,
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
     data_dir: Option<&std::path::Path>,
 ) -> AppResult<RevisionResult> {
@@ -449,7 +469,8 @@ pub async fn revise_agent_in(
         return Ok(done);
     }
     let builder = resolve_builder_model(db, credentials)?;
-    revise_agent_with_model(db, &builder, agent_id, instruction, on_progress)
+    let extras = chat_files::ChatExtras::with_origin(origin);
+    revise_agent_with_extras(db, &builder, agent_id, instruction, &extras, on_progress)
         .await
         .map_err(|error| offer_other_models(error, db, credentials, &builder.choice))
 }
@@ -473,10 +494,11 @@ pub async fn revise_agent_from_chat(
     credentials: &CredentialStore,
     agent_id: &str,
     instruction: &str,
+    origin: RequestOrigin,
     on_progress: &(dyn Fn(BuildProgress) + Send + Sync),
     data_dir: Option<&std::path::Path>,
 ) -> AppResult<RevisionResult> {
-    let revision = revise_agent_in(db, credentials, agent_id, instruction, on_progress, data_dir);
+    let revision = revise_agent_in(db, credentials, agent_id, instruction, origin, on_progress, data_dir);
     stoppable_revision_with_history(db, agent_id, instruction, revision).await
 }
 
@@ -673,13 +695,18 @@ async fn build_core(
         None => {
             // The example files' names count as job words: `transactions.csv` picks the report guide.
             let job = [told.to_owned(), file_structure::example_file_names(&request.example_files).join(" ")].join(" ");
-            // Only the request goes to the plugin search, never the file names. An answer given before the build
-            // comes first: the search reads the first 300 characters, and the answer names the service.
+            // Only what the person typed goes to the plugin search, never the file names. An answer given before the
+            // build comes first: the search reads the first 300 characters, and the answer names the service. An
+            // answer the app wrote (a step added to an agent that waits) is matched on this computer only.
             let search_text = match &request.answered {
-                Some(answered) => format!("{}\n{description}", answered.answer.trim()),
-                None => description.to_owned(),
+                Some(answered) if answered.origin == RequestOrigin::Typed => {
+                    Some(format!("{}\n{description}", answered.answer.trim()))
+                }
+                Some(_) => None,
+                None => Some(description.to_owned()),
             };
-            let plugins = crate::plugins::plugin_prompt::for_builder(&search_text, &job, &[]).await;
+            let query = search_text.as_deref().map_or(PluginQuery::Local, PluginQuery::Typed);
+            let plugins = crate::plugins::plugin_prompt::for_builder(query, &job, &[]).await;
             let messages = vec![
                 Message::system(prompt::build_system_prompt(&builder.choice, &job)),
                 Message::user(prompt::with_build_reply_format(with_request_context(
@@ -996,6 +1023,7 @@ async fn build_after_answer(
     agent: &Agent,
     pending: ask_first::Pending,
     answer: &str,
+    origin: RequestOrigin,
     on_progress: ProgressSink<'_>,
 ) -> AppResult<RevisionResult> {
     let language = language::detect(&pending.request.description);
@@ -1004,6 +1032,7 @@ async fn build_after_answer(
             agent_id: agent.id.clone(),
             question: pending.question,
             answer: answer.to_owned(),
+            origin,
             reason: pending.reason,
         }),
         ..pending.request
@@ -1088,7 +1117,9 @@ pub(crate) async fn revise_from_the_app_in_chat(
         .map_err(|error| offer_other_models(error, db, credentials, &builder.choice))
 }
 
-/// [`revise_agent`] with an explicit model.
+/// [`revise_agent`] with an explicit model, for a message the person typed (the tests and the live checks, which
+/// stand in for a person).
+#[cfg(test)]
 pub(crate) async fn revise_agent_with_model(
     db: &Database,
     builder: &BuilderModel,
@@ -1096,7 +1127,8 @@ pub(crate) async fn revise_agent_with_model(
     instruction: &str,
     on_progress: ProgressSink<'_>,
 ) -> AppResult<RevisionResult> {
-    revise_agent_with_extras(db, builder, agent_id, instruction, &chat_files::ChatExtras::default(), on_progress).await
+    let extras = chat_files::ChatExtras::with_origin(RequestOrigin::Typed);
+    revise_agent_with_extras(db, builder, agent_id, instruction, &extras, on_progress).await
 }
 
 /// [`revise_agent_with_model`] for a chat message that came with files (`chat_files`): their
@@ -1149,7 +1181,7 @@ async fn revise_in_its_mode(
     let agent = crate::projects::fresh(db, db.get_agent(agent_id)?);
     // An agent that was asked a question before its build has no steps to change: this message is the answer.
     if let Some(pending) = ask_first::pending(db, &agent) {
-        return build_after_answer(db, builder, &agent, pending, instruction, on_progress).await;
+        return build_after_answer(db, builder, &agent, pending, instruction, extras.origin, on_progress).await;
     }
     let before = current_summary(&agent);
     let messages = db.list_builder_messages(agent_id)?;
@@ -1298,14 +1330,16 @@ async fn revise_in_its_mode(
             // The example files' names count as job words, as in the build.
             let file_names = files.as_ref().map(|files| files.file_names.join(" ")).unwrap_or_default();
             let job = format!("{}\n{instruction}\n{file_names}", agent.description);
-            // The change comes first: the plugin search reads only its first 300 characters.
-            let search_text = format!("{instruction}\n{}", agent.description);
-            let plugins = crate::plugins::plugin_prompt::for_builder(
-                &search_text,
-                &job,
-                &prompt::plugin_names_in(&agent.flow_yaml),
-            )
-            .await;
+            // Only a message the person typed goes to the plugin search, and only the message: the saved
+            // description can come from a recording, an import or a teammate, and stays in `job`, which is matched
+            // on this computer. A request the app wrote (a repair, a fix, a prefilled message) is matched here only.
+            let query = match extras.origin {
+                RequestOrigin::Typed => PluginQuery::Typed(instruction),
+                RequestOrigin::Generated => PluginQuery::Local,
+            };
+            let plugins =
+                crate::plugins::plugin_prompt::for_builder(query, &job, &prompt::plugin_names_in(&agent.flow_yaml))
+                    .await;
             let mut messages = vec![
                 // The system prompt depends on the agent, not on the message: the same text every turn is read
                 // from the provider's prompt cache (the guides a message's words would pick come with the request).

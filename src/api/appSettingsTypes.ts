@@ -40,7 +40,8 @@ export interface AppSettings {
   language: Locale | null
   /**
    * Let the builder find plugins through the Graphrt marketplace, which gets a shortened version
-   * of the request. Off: it matches words on this computer and sends nothing.
+   * of what the person typed (never text the app writes itself). Off: it matches words on this
+   * computer and sends none of the person's words (the catalog is still downloaded).
    */
   pluginSearchEnabled: boolean
   /**

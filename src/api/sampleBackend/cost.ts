@@ -38,8 +38,10 @@ export const sampleCostBackend = {
         ],
       }
     }),
-  tryCheaperModels: (runId: string, models: string[]): Promise<SavingsAdvice> =>
-    respondWith(() => ({
+  tryCheaperModels: (runId: string, models: string[], consent: boolean): Promise<SavingsAdvice> =>
+    respondWith(() => {
+      if (!consent) throw new BackendError('invalid_input', 'trying cheaper models runs the agent again and sends its answers to the Graphrt router: agree to it first')
+      return {
       runId,
       provider: 'openai',
       tried: models,
@@ -49,6 +51,7 @@ export const sampleCostBackend = {
         { step: 'search_summary', fromModel: 'gpt-5.4', toModel: null, switch: false, summary: 'keep search_summary on gpt-5.4: the answers could not be proven the same', savesPerRun: 0 },
       ],
       savesPerRun: 330,
-    })),
+      }
+    }),
   applyModelChanges: (agentId: string, _changes: StepModelChange[]): Promise<Agent> => sampleAgentsBackend.getAgent(agentId),
 }

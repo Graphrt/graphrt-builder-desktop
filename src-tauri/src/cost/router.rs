@@ -1,6 +1,7 @@
 //! The router calls behind the estimate and the savings advice: `POST <router>/estimate`,
 //! `/savings/plan` and `/savings/recommend`. They are read only: they hold no credit and call no
-//! model. The person's Graphrt token goes along when there is one.
+//! model. The person's Graphrt token goes along when there is one. What the bodies hold is built
+//! in [`super::outgoing`] only.
 
 use std::time::Duration;
 

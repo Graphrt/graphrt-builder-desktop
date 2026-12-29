@@ -126,14 +126,14 @@ export const misc = defineMessages(
     vNumberAlreadyMatchesTheCurrent: (number: string | number) => `v${number} already matches the current version`,
     restoredVNumberAsVNewversionnumber: (number: string | number, newVersionNumber: string | number) => `Restored v${number} as v${newVersionNumber}`,
     tour: {
-      'how-it-works': ['Welcome to graphrt', 'Describe a job in plain words. The builder turns it into steps you can read, you test it, then put it on a schedule. Every agent runs right here on your computer.', 'Describe an agent'],
+      'how-it-works': ['Welcome to graphrt', 'Describe a job in plain words. The builder turns it into steps you can read, you test it, then put it on a schedule. Your agents run on this computer, or on the server of your team in Graphrt Studio, until you put them online.', 'Describe an agent'],
       'build-with-chat': ['Change it by chatting', 'Want something different? Tell the builder in the chat next to your steps, like "also send me a summary". Your chat and every saved version are kept, and you can pick the model the builder uses from the chat header.', ''],
       'test-runs': ['Test before it runs for real', 'A test run shows each step as it happens. A step like "Ask me before sending" pauses until you approve, edit or skip it. When a step drives a browser, you watch the page live.', ''],
       plugins: ['Plugins', 'Plugins add skills such as a Google Maps scraper or WhatsApp. Find them under Plugins in the sidebar: you approve each install and choose to trust it before it can run; WhatsApp links by scanning a QR code with your phone.', 'Browse plugins'],
       secrets: ['Your own secrets', 'Add server logins and API tokens your agents need under Connections, on the Secrets tab. Values stay in {store}; the builder only ever sees their names.', 'Open Secrets'],
       'runs-schedule-inbox': ['Runs, Schedule and Inbox', 'Runs lists every run with its result. Schedule shows when each agent runs next. Inbox holds your chatbots’ conversations, including the ones handed over to you.', 'See runs'],
       knowledge: ['Knowledge', 'Add files, folders and web links that your agents can search, like a menu or a price list, so their answers use your own facts.', 'Open Knowledge'],
-      privacy: ['It stays on your computer', 'Agents, runs and documents are stored on this computer, keys and secrets in {store}. graphrt only connects to the AI providers you set up, the sites and apps your agents use, and the plugin catalog.', ''],
+      privacy: ['Where your data goes', 'Agents, runs and documents are saved where Graphrt runs, on this computer or on the server of your team, and keys and secrets in {store}. The AI models, sites and apps you connect get what your agents send them. To find plugins, Graphrt gets a short part of what you type. To tell you prices, it gets model names and the size of each call. Text from a run is sent to compare cheaper models only after you agree.', ''],
     } as Record<string, readonly [string, string, string]>,
     // en:end
   },
@@ -261,14 +261,14 @@ export const misc = defineMessages(
     vNumberAlreadyMatchesTheCurrent: (number) => `v${number} sudah sama dengan versi sekarang`,
     restoredVNumberAsVNewversionnumber: (number, newVersionNumber) => `v${number} dipulihkan sebagai v${newVersionNumber}`,
     tour: {
-      'how-it-works': ['Selamat datang di Graphrt', 'Ceritakan pekerjaan dengan bahasa sehari-hari. Builder mengubahnya jadi langkah yang bisa kamu baca, kamu uji coba, lalu pasang jadwal. Semua agent jalan langsung di komputer kamu.', 'Ceritakan agent'],
+      'how-it-works': ['Selamat datang di Graphrt', 'Ceritakan pekerjaan dengan bahasa sehari-hari. Builder mengubahnya jadi langkah yang bisa kamu baca, kamu uji coba, lalu pasang jadwal. Agent kamu jalan di komputer ini, atau di server tim kamu di Graphrt Studio, sampai kamu membuatnya online.', 'Ceritakan agent'],
       'build-with-chat': ['Ubah lewat chat', 'Mau hasil yang lain? Bilang ke builder di chat di samping langkah kamu, misalnya "kirimi saya ringkasannya juga". Chat dan semua versi tersimpan tetap ada, dan model builder bisa kamu pilih dari header chat.', ''],
       'test-runs': ['Uji coba sebelum jalan sungguhan', 'Uji coba menampilkan setiap langkah saat terjadi. Langkah seperti "Tanya saya sebelum mengirim" berhenti sampai kamu setujui, ubah, atau lewati. Kalau ada langkah yang mengendalikan browser, kamu bisa melihat halamannya secara langsung.', ''],
       plugins: ['Plugin', 'Plugin menambah kemampuan, misalnya Google Maps scraper atau WhatsApp. Cari di menu Plugin di sidebar. Kamu menyetujui tiap pemasangan dan memilih untuk memercayainya sebelum bisa jalan, dan WhatsApp ditautkan dengan memindai kode QR dari HP.', 'Lihat plugin'],
       secrets: ['Secret milik kamu', 'Tambahkan login server dan token API yang dibutuhkan agent di Koneksi, tab Secret. Nilainya tetap di {store}, dan builder hanya pernah melihat namanya.', 'Buka Secret'],
       'runs-schedule-inbox': ['Riwayat run, Jadwal, dan Kotak masuk', 'Riwayat run mencatat setiap run beserta hasilnya. Jadwal menunjukkan kapan tiap agent jalan berikutnya. Kotak masuk berisi percakapan chatbot kamu, termasuk yang diteruskan ke kamu.', 'Lihat run'],
       knowledge: ['Pengetahuan', 'Tambahkan file, folder, dan link web yang bisa dicari agent, misalnya menu atau daftar harga, supaya jawabannya memakai data kamu sendiri.', 'Buka Pengetahuan'],
-      privacy: ['Semuanya tetap di komputer kamu', 'Agent, run, dan dokumen disimpan di komputer ini, sedangkan key dan secret di {store}. Graphrt hanya terhubung ke penyedia AI yang kamu siapkan, situs dan aplikasi yang dipakai agent, serta katalog plugin.', ''],
+      privacy: ['Ke mana data kamu pergi', 'Agent, run, dan dokumen disimpan di tempat Graphrt berjalan, di komputer ini atau di server tim kamu, sedangkan key dan secret di {store}. Model AI, situs, dan aplikasi yang kamu hubungkan menerima apa yang dikirim agent. Untuk mencari plugin, Graphrt menerima potongan singkat dari yang kamu ketik. Untuk memberi tahu harga, Graphrt menerima nama model dan ukuran tiap panggilan. Teks dari run hanya dikirim untuk membandingkan model yang lebih murah setelah kamu setuju.', ''],
     },
     // id:end
   },
