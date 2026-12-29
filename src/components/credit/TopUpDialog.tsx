@@ -176,6 +176,8 @@ export function TopUpDialog({ isTeamWallet, onClose, onBalanceChanged }: TopUpDi
           <DialogField label={t.topUpAmountLabel} hint={t.topUpMinimum(formatCredits(MIN_TOP_UP_IDR))}>
             <input type="number" inputMode="numeric" min={MIN_TOP_UP_IDR} step={1000} aria-label={t.topUpAmountLabel} value={amount} onChange={(event) => setAmount(event.target.value)} className={dialogInputClassNames} />
           </DialogField>
+          {/* Before the payment page: what arrives, and that only QRIS costs exactly that. No fee figure, it can change. */}
+          {isAmountValid && <p className="m-0 text-[13px] leading-normal text-body">{t.topUpFeeNote(formatCredits(amountIdr))}</p>}
           {problem && <DialogError problems={[problem]} />}
         </form>
       )}

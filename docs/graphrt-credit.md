@@ -131,7 +131,7 @@ POST {base}/topups   Authorization: Bearer <account token>   Idempotency-Key: <u
 201 { "topup_id", "status": "pending", "amount_idr", "fee_idr": 0, "total_idr", "expires_at", "payment_url": "https://..." }
 ```
 
-No `channel_code` is sent, so the answer is one hosted page (Midtrans Snap) where the payer picks the payment
+No `channel_code` is sent, so the answer is one hosted page (BorderPay) where the payer picks the payment
 method. The page decides which methods are offered and what they cost, so the app names no method and shows no fee
 of its own (`fee_idr` is only read, never promised). Nothing the person sees names the payment gateway, which is the
 owner's choice and can change. A named channel's `WEB_URL` action is still accepted if `payment_url` is null.
