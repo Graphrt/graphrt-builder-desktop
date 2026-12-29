@@ -477,6 +477,11 @@ async fn a_closed_model_in_a_project_workflow_is_explained_up_to_the_run() {
         &harness.db,
     )
     .unwrap();
+    // The note names the project workflow and the main file.
+    let note = crate::commands::cost::closing_models_of(&harness.db, &agent.id, None, on_the_day()).unwrap();
+    assert!(note.models.is_empty());
+    assert_eq!(note.project_workflows[0].workflow, "answer");
+    assert_eq!(note.project.expect("an imported project").main_file, "workflows/shop.yaml");
     let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({})).await.unwrap();
     wait_for_status(&harness.sink, &run.id, RunStatus::Failed).await;
     let failed = failed_events(&harness.db, &run.id);
@@ -518,4 +523,54 @@ async fn the_switch_writes_the_project_folder_when_the_app_may() {
         let file = std::fs::read_to_string(project.join("workflows/shop.yaml")).unwrap();
         assert_eq!(file.contains("gpt-5.4-mini"), allowed, "{folder}: {file}");
     }
+}
+
+/// A closed model inside a loop: the loop and the run say so. A closed step that was handled (the run goes on) and
+/// another failure after it: the run's end is that other failure, not the closed model.
+#[tokio::test]
+async fn a_loop_says_it_and_a_later_other_failure_is_not_blamed_on_the_closed_model() {
+    const LOOP: &str = r#"version: "1"
+name: each
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: places, type: "array[string]", required: true } ] }
+    - { id: each, type: iteration, iterator_selector: [start, places], output_selector: [write, text], is_parallel: false }
+    - { id: each_start, type: iteration-start, parent: each }
+    - id: write
+      type: llm
+      parent: each
+      model: { provider: openai, name: gpt-4o-mini }
+      prompt_template:
+        - { role: user, text: "{{#each.item#}}" }
+    - { id: end, type: end, outputs: [ { variable: texts, value_selector: [each, output] } ] }
+  edges:
+    - { source: start, target: each }
+    - { source: each_start, target: write }
+    - { source: each, target: end }
+"#;
+    let server = fake_openai(on_the_day()).await;
+    let harness = harness_on(&server, on_the_day);
+    let agent = create_agent(&harness.db, LOOP);
+    let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"places": ["Bandung"]})).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Failed).await;
+    let failed = failed_events(&harness.db, &run.id);
+    assert!(failed.iter().all(|event| event["error_type"] == "model_closed"), "{failed:?}");
+    assert!(failed.iter().any(|event| event["node_id"] == "each"), "{failed:?}");
+
+    // The closed step is handled by its own error branch; a later step on a model the provider refuses for
+    // another reason ends the run.
+    let handled = answer_flow("gpt-4o-mini")
+        .replace(
+            "completion_params: { max_tokens: 100 } }",
+            "completion_params: { max_tokens: 100 } }\n      error_strategy: default-value\n      default_value: { text: none }",
+        )
+        .replace("    - { id: end, type: end", "    - { id: other, type: llm, model: { provider: openai, name: gpt-made-up }, prompt_template: [ { role: user, text: hi } ] }\n    - { id: end, type: end")
+        .replace("    - { source: write, target: end }", "    - { source: write, target: other }\n    - { source: other, target: end }");
+    let agent = create_agent(&harness.db, &handled);
+    let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({"question": "Hi?"})).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Failed).await;
+    let ended = failed_events(&harness.db, &run.id).into_iter().last().unwrap();
+    assert_eq!(ended["type"], "run_failed");
+    assert_ne!(ended["error_type"], "model_closed", "{ended}");
+    assert!(ended.get("closed_model").is_none(), "{ended}");
 }

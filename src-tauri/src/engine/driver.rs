@@ -69,7 +69,7 @@ struct DriveState {
 }
 
 /// One document of a run and where it comes from.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 struct RunFlow {
     yaml: String,
     /// A workflow of the agent's imported project (by name).

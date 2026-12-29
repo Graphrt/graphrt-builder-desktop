@@ -2098,3 +2098,17 @@ mod unavailable_providers_message_tests {
         );
     }
 }
+
+/// A saved default that its vendor already shut down (gpt-5, 11 December 2026) never reaches the builder: it builds
+/// with the replacement, and the setting stays the person's.
+#[test]
+fn the_builder_never_uses_a_saved_default_that_was_shut_down() {
+    let db = test_database();
+    let credentials = CredentialStore::in_memory();
+    credentials.set_api_key(ModelProvider::Openai, "sk-test").unwrap();
+    db.set_setting(credentials::SETTING_DEFAULT_PROVIDER, "openai").unwrap();
+    db.set_setting(credentials::SETTING_DEFAULT_MODEL, "gpt-5").unwrap();
+    let builder = resolve_builder_model(&db, &credentials).unwrap();
+    assert_eq!(builder.choice.name, crate::model_lifecycle::recommended("openai").unwrap());
+    assert_eq!(db.get_setting(credentials::SETTING_DEFAULT_MODEL).unwrap().as_deref(), Some("gpt-5"));
+}

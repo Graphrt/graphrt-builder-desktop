@@ -1483,6 +1483,21 @@ mod tests {
         assert_eq!(db.get_setting(SETTING_DEFAULT_MODEL).unwrap().as_deref(), Some("gpt-4o-mini"));
     }
 
+    /// Each request to a provider with the person's key is fitted to the model's rules on its way out
+    /// (`model_rules::RuleFittedModel`): the builder, its plan, the judges and every run get it.
+    #[test]
+    fn every_model_with_a_key_is_fitted_to_its_rules_before_each_request() {
+        let store = CredentialStore::in_memory();
+        let db = test_database();
+        store.set_api_key(ModelProvider::Openai, SECRET_KEY).unwrap();
+        store.set_api_key(ModelProvider::Anthropic, SECRET_KEY).unwrap();
+        let registry = build_model_registry(&store, &db).unwrap();
+        for provider in ["openai", "anthropic"] {
+            let model = registry.get(provider).unwrap();
+            assert!(format!("{model:?}").starts_with("RuleFittedModel"), "{provider}");
+        }
+    }
+
     #[test]
     fn azure_openai_and_graphrt_credit_defaults_are_never_replaced() {
         let store = CredentialStore::in_memory();

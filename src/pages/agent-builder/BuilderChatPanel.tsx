@@ -374,7 +374,9 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
               </>
             )}
             {exchanges.map((exchange) => {
-              const undoableRevision = latestRevision?.exchangeId === exchange.id ? latestRevision : null
+              // Undo only while the agent is still on what this change (or its last Undo) left: else it would silently
+              // take back a later save, such as the switch off a closing model.
+              const undoableRevision = latestRevision?.exchangeId === exchange.id && latestRevision.currentVersion === agent?.currentVersion ? latestRevision : null
               if (exchange.source === 'nodes') {
                 return (
                   <NodesEditNotice

@@ -228,11 +228,6 @@ export function summarizeStoredAgent(agentId: string): FlowSummary {
   return summarizeVersion(storedAgent, currentVersionOf(storedAgent))
 }
 
-/**
- * Steps, inputs and model providers of one saved version.
- *
- * @throws BackendError - `not_found` when the agent or version does not exist
- */
 /** Gives every model step of the agent's current version `model` (a sample build uses the builder's model). */
 export function setModelOfCurrentSteps(agentId: string, model: string): void {
   const current = currentVersionOf(findStoredAgent(agentId))
@@ -245,6 +240,11 @@ export function readVersionModels(agentId: string, versionNumber: number): Recor
   return { ...version?.models }
 }
 
+/**
+ * Steps, inputs and model providers of one saved version.
+ *
+ * @throws BackendError - `not_found` when the agent or version does not exist
+ */
 export function summarizeStoredVersion(agentId: string, versionNumber: number): FlowSummary {
   const storedAgent = findStoredAgent(agentId)
   const version = storedAgent.versions.find((candidate) => candidate.version === versionNumber)

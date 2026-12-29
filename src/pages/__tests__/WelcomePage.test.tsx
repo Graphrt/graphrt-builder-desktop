@@ -111,6 +111,8 @@ describe('WelcomePage wizard', () => {
     fireEvent.click(codexLink)
     expect(openPageSpy).toHaveBeenCalledWith('codex-cli')
     goFromConnectToDone()
+    // The last step names Gemini CLI once.
+    expect(screen.queryByText(/through Gemini CLI/)).not.toBeInTheDocument()
     clickButton('Build my first agent')
     expect(await screen.findByText('New agent screen')).toBeInTheDocument()
     expect(setLocalCliEnabledSpy).toHaveBeenCalledWith('gemini-cli', true)

@@ -34,6 +34,7 @@ import { buildRunHeaderMeta, buildSidebarRunStatus, isRunActive } from '@/pages/
 import { toRunStepTemplate, useAgentFlowSummary } from '@/pages/agent-run/useRunStepTemplate'
 import { toError } from '@/lib/errors'
 import { messages } from '@/i18n'
+import { explainClosedModel } from '@/lib/errorHelp'
 
 function RunStatusPill({ run }: { run: Run | null }) {
   if (run?.status === 'paused') return <StatusPill tone="amber" size="title">{messages().agentRun.waitingForYou2}</StatusPill>
@@ -143,6 +144,10 @@ function TestRunScreen({ agentId, agent, runId, flowSummary }: TestRunScreenProp
   const isActive = isRunActive(run)
   const now = useNow(isActive)
   const steps = buildRunStepViews(stepTemplate, events)
+  // The stored sentence of a closed model is English: the card says it in the person's language.
+  const closedModel = run?.errorType === 'model_closed' ? steps.find((step) => step.closedModel)?.closedModel : null
+  const closedHelp = closedModel ? explainClosedModel(closedModel) : null
+  const failureMessage = closedHelp ? `${closedHelp.headline}. ${closedHelp.nextStep}` : (run?.errorMessage ?? undefined)
   const agentNames = useAgentNames()
   // The lookup falls back to the id itself: an id is no name to show.
   const nameOfHelper = (helperId: string) => (agentNames(helperId) === helperId ? null : agentNames(helperId))
@@ -202,7 +207,7 @@ function TestRunScreen({ agentId, agent, runId, flowSummary }: TestRunScreenProp
             </div>
           )}
           {pendingApprovals.length > 1 && <MoreQuestionsNotice runId={runId} count={pendingApprovals.length - 1} />}
-          {run?.status === 'failed' && <RunToolsCards runId={runId} agentId={agentId} status="failed" failureMessage={run.errorMessage ?? undefined} />}
+          {run?.status === 'failed' && <RunToolsCards runId={runId} agentId={agentId} status="failed" failureMessage={failureMessage} />}
         </RunPanel>
       </RunWorkspace>
     </AppShell>

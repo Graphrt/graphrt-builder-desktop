@@ -66,14 +66,16 @@ function isToolSignedIn(statuses: readonly ProviderStatus[] | null, provider: Lo
 
 /**
  * The AI tools found on this computer that start, best first: signed in before not
- * confirmed, then Claude Code and Codex, then the others in their usual order. Tools that
- * are found but do not start are left out (see {@link brokenTools}).
+ * confirmed, then Claude Code and Codex, then the others in their usual order, Gemini CLI last
+ * (a free Google account no longer runs it). Tools that are found but do not start are left out
+ * (see {@link brokenTools}).
  *
  * @param statuses - From `listProviderStatuses`, or null while detection runs (ProviderStatus[] | null)
  * @returns The usable local CLIs (LocalCliProvider[])
  */
 export function installedTools(statuses: readonly ProviderStatus[] | null): LocalCliProvider[] {
-  const ordered = [...primaryLocalCliProviders, ...localCliProviders.filter((provider) => !primaryLocalCliProviders.includes(provider))]
+  const others = localCliProviders.filter((provider) => !primaryLocalCliProviders.includes(provider))
+  const ordered = [...primaryLocalCliProviders, ...others.filter((provider) => provider !== 'gemini-cli'), ...others.filter((provider) => provider === 'gemini-cli')]
   const installed = ordered.filter((provider) => isToolUsable(statuses, provider))
   return [...installed.filter((provider) => isToolSignedIn(statuses, provider)), ...installed.filter((provider) => !isToolSignedIn(statuses, provider))]
 }

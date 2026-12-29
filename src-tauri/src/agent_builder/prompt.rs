@@ -158,11 +158,6 @@ If the message is not an order to change the agent (a question, a complaint, or 
 change), do not write a workflow document and change nothing: reply with `No change:` and then one to three short \
 sentences that answer it, or ask what they meant, in their language.";
 
-/// System prompt for drafting a new agent. `saved_secret_names` are the secrets the
-/// user saved in the app (names only, never values). A new agent trusts no hosts yet.
-///
-/// `description` is the job; `plugin_guide` is the plugin section for it (see
-/// `plugins::plugin_prompt`, empty for none).
 /// `example` with every model its vendor shut down or will shut down (`model_lifecycle`) named by its replacement,
 /// so the builder's examples never show a model a new agent should not get. The example files keep their names:
 /// many tests read them.
@@ -194,6 +189,11 @@ pub(super) fn with_current_models(example: &str) -> String {
     text
 }
 
+/// System prompt for drafting a new agent. `saved_secret_names` are the secrets the
+/// user saved in the app (names only, never values). A new agent trusts no hosts yet.
+///
+/// `description` is the job; `plugin_guide` is the plugin section for it (see
+/// `plugins::plugin_prompt`, empty for none).
 pub(super) fn build_system_prompt(model: &ModelChoice, description: &str) -> String {
     system_prompt(model, description)
 }
