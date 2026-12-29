@@ -153,9 +153,30 @@ fn share(usage: &graphrt_core::Usage, count: u64, calls: u64) -> graphrt_core::U
     }
 }
 
-/// The words graphrt's run budget stops a run with (`graphrt_core::budget`).
+/// The words graphrt 2.1.1 stops a run at its budget with, each from where it is said. Other
+/// `limit_exceeded` errors (the step limit, the nesting depth, the child runs at once) are not the
+/// spending limit and are left out.
+const BUDGET_STOP_WORDS: &[&str] = &[
+    // `graphrt_core::budget::RunBudget::charge`: "token budget of {max} exceeded ({used} used)".
+    "token budget of",
+    // The same: "cost budget of {max} micro units exceeded ({used} used)".
+    "cost budget of",
+    // `RunBudget::stop_if_spent` and `RunBudget::released`: "the run's token or cost budget is spent".
+    "token or cost budget is spent",
+    // `graphrt_llm` before a model call, both cases: "the run's budget does not afford another call
+    // to `<provider>/<model>`: ...".
+    "the run's budget does not afford another call to",
+    // `graphrt_llm` `cut_by_budget`: "the answer of `<provider>/<model>` was cut at the output the run's
+    // budget left, and cannot be used cut short".
+    "was cut at the output the run's budget left",
+    // `graphrt_image` ("... does not afford another image: ...") and `graphrt_rag` metering ("... does
+    // not afford embedding with `<model>`: ...").
+    "the run's cost budget does not afford",
+];
+
+/// Whether `message` is graphrt's word that the run's budget stopped it ([`BUDGET_STOP_WORDS`]).
 fn is_budget_stop(message: &str) -> bool {
-    ["token budget of", "cost budget of", "token or cost budget is spent"].iter().any(|words| message.contains(words))
+    BUDGET_STOP_WORDS.iter().any(|words| message.contains(words))
 }
 
 fn billable(usage: &graphrt_core::Usage) -> u64 {
@@ -388,5 +409,85 @@ graph:
             (10_000, false),
             "the run's total counts the failed step"
         );
+    }
+
+    fn credit_agent(db: &Database, model: &str) -> crate::storage::models::Agent {
+        db.create_agent(NewAgent {
+            name: "Credit".into(),
+            kind: AgentKind::Task,
+            description: String::new(),
+            flow_yaml: LEAD
+                .replace("provider: openai, name: gpt-4o-mini", &format!("provider: graphrt, name: {model}")),
+        })
+        .unwrap()
+    }
+
+    fn one_step(prompt_tokens: u64, completion_tokens: u64) -> Vec<Json> {
+        vec![json!({"type": "node_succeeded", "frame": "", "node_id": "assistant", "exec_id": "e1",
+                    "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": completion_tokens,
+                              "total_tokens": prompt_tokens + completion_tokens}})]
+    }
+
+    /// A step on Graphrt Credit costs the router's price this process was given (a run asks before it
+    /// starts), and has an unknown cost, not 0, when the process never asked for it (an older run after
+    /// a restart).
+    #[test]
+    fn a_graphrt_credit_step_is_priced_by_the_router_or_has_an_unknown_cost() {
+        let db = Database::open_in_memory().unwrap();
+        let priced = credit_agent(&db, "test-only-summary-priced");
+        crate::engine::prices::remember_router_prices(&[("test-only-summary-priced".to_owned(), 0.30, 2.50)]);
+        let run = db.insert_run(&priced.id, priced.current_version, RunTrigger::Test).unwrap();
+        let budget = run_budget(&db, &run, &one_step(1_000, 1_000)).unwrap();
+        // 1 000 in at 0.30 and 1 000 out at 2.50 dollars per million: 300 + 2 500 micro-dollars.
+        assert_eq!((budget.tokens_used, budget.estimated_cost_micros), (2_000, Some(2_800)));
+
+        let never_asked = credit_agent(&db, "test-only-summary-never-asked");
+        let run = db.insert_run(&never_asked.id, never_asked.current_version, RunTrigger::Test).unwrap();
+        let budget = run_budget(&db, &run, &one_step(1_000, 1_000)).unwrap();
+        assert_eq!((budget.tokens_used, budget.estimated_cost_micros), (2_000, None), "unknown, never 0");
+    }
+
+    /// Every way graphrt 2.1.1 words a stop at the run's budget, as it writes them, counts as the
+    /// limit reached, on the run and on the failed step; its other limits do not.
+    #[test]
+    fn every_budget_stop_of_graphrt_is_the_limit_reached_and_its_other_limits_are_not() {
+        let db = Database::open_in_memory().unwrap();
+        let agent = credit_agent(&db, "test-only-summary-stops");
+        let mut run = db.insert_run(&agent.id, agent.current_version, RunTrigger::Test).unwrap();
+        run.status = RunStatus::Failed;
+        let stops = [
+            "token budget of 20000 exceeded (20412 used)",
+            "cost budget of 1000 micro units exceeded (1689 used)",
+            "the run's token or cost budget is spent",
+            "the run's budget does not afford another call to `graphrt/gemini-3.5-flash-lite`: its input is about \
+             1200 tokens, and what is left buys 40 output tokens (64 needed for a call that offers tools)",
+            "the run's budget does not afford another call to `anthropic/claude-sonnet-5-5`: what is left buys 900 \
+             output tokens, and its extended thinking alone takes 1024",
+            "the answer of `graphrt/gemini-3.5-flash-lite` was cut at the output the run's budget left, and cannot be \
+             used cut short",
+            "the run's cost budget does not afford another image: it costs 40000 micro units and 1200 are left",
+            "the run's cost budget does not afford embedding with `text-embedding-3-small`: it costs about 30 micro \
+             units and 12 are left",
+        ];
+        let other_limits = [
+            "step limit exceeded",
+            "container nesting depth limit of 8 exceeded",
+            "nesting depth limit of 8 exceeded by child runs",
+            "at most 32 child runs at once in one run (4 per level of `max_concurrency` x 8 levels of `max_depth`)",
+        ];
+        let failed_step = |error: &str| {
+            vec![json!({"type": "node_failed", "frame": "", "node_id": "assistant", "exec_id": "e1",
+                        "error_type": "limit_exceeded", "error": error})]
+        };
+        for stop in stops {
+            run.error_message = Some(stop.to_owned());
+            assert!(run_budget(&db, &run, &[]).unwrap().limit_reached, "run: {stop}");
+            run.error_message = None;
+            assert!(run_budget(&db, &run, &failed_step(stop)).unwrap().limit_reached, "step: {stop}");
+        }
+        for other in other_limits {
+            run.error_message = Some(other.to_owned());
+            assert!(!run_budget(&db, &run, &failed_step(other)).unwrap().limit_reached, "{other}");
+        }
     }
 }

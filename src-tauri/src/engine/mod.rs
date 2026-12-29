@@ -374,7 +374,9 @@ impl RunManager {
             return Ok(Default::default());
         };
         let plugins: Vec<&str> = plugins.iter().map(String::as_str).collect();
-        if !files.use_project_folder(agent_id, &project.run_dir)? {
+        // A run working now keeps the files it was given where they are (a paused one opens them again).
+        let runs_going = self.db.has_running_run_of(agent_id)?;
+        if !files.use_project_folder(agent_id, &project.run_dir, runs_going)? {
             return Ok(Default::default());
         }
         let root = files.agent_folder(agent_id)?;

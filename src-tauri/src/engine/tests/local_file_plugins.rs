@@ -207,6 +207,6 @@ async fn a_folder_the_app_did_not_unpack_is_not_a_workspace() {
     let files = crate::agent_files::AgentFiles::new(&home.path().join("app-data"));
     let mine = home.path().join("my-project");
     std::fs::create_dir_all(&mine).unwrap();
-    assert!(!files.use_project_folder("agent-1", &mine).unwrap());
+    assert!(!files.use_project_folder("agent-1", &mine, false).unwrap());
     assert!(!home.path().join("app-data").join(crate::agent_files::AGENT_FILES_DIR_NAME).exists());
 }

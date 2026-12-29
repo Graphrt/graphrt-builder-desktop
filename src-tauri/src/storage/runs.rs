@@ -265,6 +265,18 @@ impl Database {
         Ok(usize::try_from(count).unwrap_or(0))
     }
 
+    /// Whether a run of `agent_id` is in status `Running` right now (a paused run is not: it
+    /// opens the agent's files again when it resumes).
+    pub fn has_running_run_of(&self, agent_id: &str) -> AppResult<bool> {
+        let connection = self.lock()?;
+        let count: i64 = connection.query_row(
+            "SELECT COUNT(*) FROM runs WHERE status = ?1 AND agent_id = ?2",
+            params![RunStatus::Running, agent_id],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
     /// How many runs of any trigger are running or paused (waiting for the user): a
     /// paused run resumes with the plugins it compiled with, so plugins are not replaced
     /// under it.
