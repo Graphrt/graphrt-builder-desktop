@@ -322,3 +322,57 @@ export const sampleKnowledgeBaseId = 'menu-and-prices'
 export function knowledgeDetailPath(knowledgeBaseId: string): string {
   return knowledgeDetailPattern.replace(':knowledgeBaseId', encodeURIComponent(knowledgeBaseId))
 }
+
+/**
+ * The route pattern of every screen App.tsx draws, in its order. "Report a problem" names the
+ * screen by one of these (`/agents/:agentId/steps`), never by its address, so the ids and names
+ * in an address stay on this computer. A test keeps the list equal to App.tsx's routes.
+ */
+export const screenPatterns: readonly string[] = [
+  routePaths.welcome,
+  routePaths.newAgent,
+  routePaths.describeAgent,
+  importProjectPath,
+  recordBrowserPath,
+  routePaths.generating,
+  agentRoutePatterns.builder,
+  agentRoutePatterns.connectWhatsApp,
+  agentRoutePatterns.testRun,
+  agentRoutePatterns.runResult,
+  agentRoutePatterns.scheduleAgent,
+  routePaths.home,
+  routePaths.scheduler,
+  routePaths.chain,
+  routePaths.agentAsStep,
+  routePaths.team,
+  routePaths.chatbotSetup,
+  routePaths.inbox,
+  routePaths.chatDetail,
+  routePaths.knowledge,
+  knowledgeDetailPattern,
+  routePaths.batchApproval,
+  routePaths.runs,
+  capabilitiesPath,
+  routePaths.connections,
+  connectionsTabPattern,
+  adminPath,
+  adminTabPattern,
+  routePaths.settings,
+  routePaths.errorStates,
+  agentRoutePatterns.versionHistory,
+  agentRoutePatterns.agentTests,
+  agentRoutePatterns.agentReleases,
+  routePaths.menuBar,
+  routePaths.plugins,
+  pluginDetailPattern,
+  publisherPattern,
+  routePaths.skills,
+  routePaths.skillCreate,
+  skillAddPattern,
+  skillEditPattern,
+  skillDetailPattern,
+  agentRoutePatterns.learned,
+  agentRoutePatterns.putOnline,
+  agentRoutePatterns.ownServer,
+  routePaths.screenIndex,
+]

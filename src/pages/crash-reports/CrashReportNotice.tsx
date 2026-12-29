@@ -4,6 +4,7 @@ import { useAsyncData } from '@/hooks/useAsyncData'
 import { describeError } from '@/lib/agentDisplay'
 import { CrashReportViewer } from './CrashReportViewer'
 import { messages } from '@/i18n'
+import { ReportProblem } from '@/components/ReportProblem'
 
 const noticeButtonClassNames =
   'cursor-pointer rounded-lg border-0 bg-transparent px-2 py-1 font-sans text-[13px] font-semibold text-brand hover:bg-brand-tint hover:text-brand-strong'
@@ -48,6 +49,7 @@ export function CrashReportNotice() {
       >
         <p className="m-0 text-[13px] leading-normal text-ink">{messages().misc.graphrtClosedUnexpectedlyACrashReport}</p>
         <span className="-ml-2 flex flex-wrap items-center gap-1">
+          <ReportProblem appearance="link" crashReportId={reportId} menuPlacement="above" withGithubIssue={false} />
           <button type="button" onClick={() => setIsViewing(true)} className={noticeButtonClassNames}>
             {messages().misc.view}
           </button>

@@ -10,6 +10,9 @@ use std::sync::Arc;
 use crate::host::State;
 use serde::Serialize;
 
+use crate::crash_reports::problem_report::{
+    self, ProblemReportContext, ProblemReportDetails, ReportChannel, ReportFields, ReportLanguage,
+};
 use crate::crash_reports::sharing;
 use crate::crash_reports::store::{CrashReportExportSummary, CrashReportSummary};
 use crate::crash_reports::{CrashReportStore, FrontendErrorInput};
@@ -100,4 +103,21 @@ pub fn open_crash_report_issue(
     }
     let report = crash_reports.load(&report_id)?;
     sharing::open_issue_in_browser(&sharing::build_issue_url(&report))
+}
+
+/// "Report a problem": opens the report form, an email to support or a GitHub issue with
+/// this app's version and system and the screen the window names. Nothing is sent.
+#[crate::host::command(desktop_only)]
+pub fn open_problem_report(
+    context: ProblemReportContext,
+    channel: ReportChannel,
+    language: ReportLanguage,
+) -> AppResult<()> {
+    problem_report::open_problem_report(&context, channel, language)
+}
+
+/// What "Copy details" of "Report a problem" copies: the checked fields and the form's link.
+#[crate::host::command(desktop_only)]
+pub fn get_problem_report_details(context: ProblemReportContext) -> AppResult<ProblemReportDetails> {
+    Ok(ReportFields::for_this_app(&context)?.details())
 }

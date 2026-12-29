@@ -8,6 +8,7 @@ import { formatRunDay } from '@/pages/agent-run/runResultSummary'
 import { routePaths } from '@/routes'
 import { CommandOutcomeMessage, ProblemActionControl, type CommandOutcome } from './ProblemActionControl'
 import { messages } from '@/i18n'
+import { ReportProblem } from '@/components/ReportProblem'
 
 function StepMarker({ state }: { state: FailedRunStepState }) {
   if (state === 'done') {
@@ -109,6 +110,7 @@ function FailedRunReportView({ report }: { report: FailedRunReport }) {
         <summary className="cursor-pointer font-medium">{messages().agentRun.technicalDetails}</summary>
         <pre className="m-0 mt-3 whitespace-pre-wrap font-mono text-[12px] leading-[1.6] text-ink-2">{report.technicalDetails}</pre>
       </details>
+      <ReportProblem appearance="button" menuPlacement="above" />
     </>
   )
 }

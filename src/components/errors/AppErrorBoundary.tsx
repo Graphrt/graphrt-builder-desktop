@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { sendFrontendErrorReport } from '@/lib/frontendErrorReporting'
 import { useT } from '@/i18n'
+import { ReportProblem } from '@/components/ReportProblem'
 
 interface AppErrorBoundaryProps {
   children: ReactNode
@@ -33,6 +34,7 @@ function ErrorFallback({ onReload }: { onReload: () => void }) {
         >
           {t.reload}
         </button>
+        <ReportProblem appearance="link" />
       </div>
     </main>
   )

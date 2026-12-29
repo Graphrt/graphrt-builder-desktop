@@ -14,6 +14,7 @@ import { useAdminAccess } from '@/hooks/useAdminAccess'
 import { useCanChange } from '@/hooks/useCanChange'
 import { Section, SidebarAgentList, SidebarAgentsHeading, SidebarAgentsNote } from './SidebarAgentList'
 import { SidebarTeams } from './SidebarTeams'
+import { ReportProblem } from '@/components/ReportProblem'
 import { messages, useT } from '@/i18n'
 
 export type MainNavKey = 'home' | 'inbox' | 'runs' | 'schedule' | 'knowledge' | 'skills' | 'plugins' | 'connections' | 'settings' | 'admin'
@@ -277,6 +278,7 @@ export function Sidebar({ activeNav, agents = { kind: 'list' }, runnerStatus, in
       <div className="flex shrink-0 flex-col gap-px border-0 border-t border-solid border-line px-2 pb-3 pt-2">
         {hasRealBackend() ? <RealRunnerStatusRow /> : <RunnerStatusRow line={{ kind: 'text', text: runnerStatus ?? t.previewRunnerStatus }} />}
         <AdminNavLink isActive={activeNav === 'admin'} />
+        <ReportProblem appearance="nav" menuPlacement="above" />
         <Link to={routePaths.settings} aria-current={activeNav === 'settings' ? 'page' : undefined} className={navLinkClassNames(activeNav === 'settings')}>
           <NavLabel icon="settings" label={t.settings} isActive={activeNav === 'settings'} />
         </Link>
