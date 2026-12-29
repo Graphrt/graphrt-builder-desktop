@@ -300,8 +300,16 @@ pub(super) fn has_active_runs_at(db: &Database, now: chrono::DateTime<chrono::Ut
     runs.iter().any(|run| match run.status {
         RunStatus::Paused => {
             let holds = pause_holds_updates(&run.since, now);
-            if !holds {
-                log::info!("run {} has waited since {}: it no longer holds plugin updates", run.id, run.since);
+            if !holds && first_time_stale(&run.id) {
+                if chrono::DateTime::parse_from_rfc3339(&run.since).is_ok() {
+                    log::info!("run {} has waited since {}: it no longer holds plugin updates", run.id, run.since);
+                } else {
+                    log::warn!(
+                        "run {} has no readable pause time ({:?}): it does not hold plugin updates",
+                        run.id,
+                        run.since
+                    );
+                }
             }
             holds
         }
@@ -309,13 +317,23 @@ pub(super) fn has_active_runs_at(db: &Database, now: chrono::DateTime<chrono::Ut
     })
 }
 
+/// Whether `run_id` is told as no longer holding updates for the first time in this process: the
+/// check runs at every try (every [`RETRY_INTERVAL`] while another run holds the updates) and
+/// once per plugin it updates, so the log says it once per run, not all day.
+pub(super) fn first_time_stale(run_id: &str) -> bool {
+    static TOLD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut told = TOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if told.iter().any(|told_id| told_id == run_id) {
+        return false;
+    }
+    told.push(run_id.to_owned());
+    true
+}
+
 /// Whether a run paused at `paused_at` (RFC 3339) holds plugin updates at `now`: less than
 /// [`STALE_PAUSE`] ago (a time ahead of `now` too). `false` for a time that cannot be read.
 pub(super) fn pause_holds_updates(paused_at: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
-    let Ok(paused_at) = chrono::DateTime::parse_from_rfc3339(paused_at) else {
-        log::warn!("a paused run has no readable pause time ({paused_at:?}): it does not hold plugin updates");
-        return false;
-    };
+    let Ok(paused_at) = chrono::DateTime::parse_from_rfc3339(paused_at) else { return false };
     let waited = now.signed_duration_since(paused_at);
     chrono::Duration::from_std(STALE_PAUSE).is_ok_and(|stale| waited < stale)
 }

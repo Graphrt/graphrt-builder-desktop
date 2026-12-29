@@ -4,8 +4,8 @@
 use super::*;
 use crate::desktop::app_settings::AppSettings;
 use crate::plugins::auto_update::{
-    has_active_runs_at, pause_holds_updates, plan_updates, record_auto_updates, AutoUpdateOutcome, PluginVersionChange,
-    HISTORY_LIMIT, RETRY_INTERVAL, STALE_PAUSE,
+    first_time_stale, has_active_runs_at, pause_holds_updates, plan_updates, record_auto_updates, AutoUpdateOutcome,
+    PluginVersionChange, HISTORY_LIMIT, RETRY_INTERVAL, STALE_PAUSE,
 };
 use crate::storage::models::{NewAgent, RunTrigger};
 
@@ -402,4 +402,13 @@ async fn runs_left_waiting_for_long_no_longer_hold_updates() {
     let outcome = fixture.service.run_auto_update_cycle().await;
     assert!(matches!(outcome, AutoUpdateOutcome::Checked { stopped_for_runs: false, .. }), "{outcome:?}");
     assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.1.0");
+}
+
+/// The log says a run no longer holds updates once, not at every try every 15 minutes.
+#[test]
+fn a_stale_run_is_told_once() {
+    assert!(first_time_stale("test-only-stale-run-a"));
+    assert!(!first_time_stale("test-only-stale-run-a"));
+    assert!(!first_time_stale("test-only-stale-run-a"));
+    assert!(first_time_stale("test-only-stale-run-b"));
 }
