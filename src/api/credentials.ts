@@ -134,9 +134,13 @@ export function getDefaultModel(): Promise<ModelChoice> {
   return callBackend('get_default_model')
 }
 
-export function setDefaultModel(choice: ModelChoice): Promise<void> {
-  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setDefaultModel(choice)
-  return callBackend('set_default_model', { choice })
+/** The window event after the default model changed: every part of a screen that shows it reloads. */
+export const defaultModelChangedEvent = 'graphrt:default-model-changed'
+
+export async function setDefaultModel(choice: ModelChoice): Promise<void> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) await sampleCredentialsBackend.setDefaultModel(choice)
+  else await callBackend('set_default_model', { choice })
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(defaultModelChangedEvent))
 }
 
 export function setOllamaBaseUrl(baseUrl: string): Promise<void> {

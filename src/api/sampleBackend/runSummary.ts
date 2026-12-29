@@ -155,6 +155,7 @@ export function summarizeSampleRun(run: Run, events: GraphrtEvent[]): RunSummary
     // The browser preview has no files on disk to point at.
     files: [],
     errorMessage: run.errorMessage,
+    closedModel: [...events].reverse().find((event) => event.type === 'run_failed')?.closed_model ?? null,
     budget: { tokensUsed: tally.usage.totalTokens, estimatedCostMicros: null, limit: sampleSpendingLimit(run.agentId), limitReached: false },
     budgetUnavailable: false,
   }

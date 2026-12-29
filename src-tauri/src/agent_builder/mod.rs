@@ -519,7 +519,7 @@ pub(crate) async fn stoppable_revision_with_history(
 /// `MissingCredentials` when no provider is configured; `Model` when the
 /// default provider has no client in the registry.
 fn resolve_builder_model(db: &Database, credentials: &CredentialStore) -> AppResult<BuilderModel> {
-    let choice = credentials::default_model(credentials, db)?;
+    let choice = credentials::working_default_model(credentials, db, crate::model_lifecycle::today())?;
     let registry = credentials::build_model_registry(credentials, db)?;
     let provider_name = provider_name(choice.provider);
     let model = registry

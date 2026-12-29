@@ -197,6 +197,8 @@ function describeThinking(answers: WizardAnswers): string {
   const t = messages().welcome
   switch (answers.approach) {
     case 'existing-account':
+      // Gemini CLI's title already names the tool.
+      if (answers.tool === 'gemini-cli') return accountTitle(answers.tool)
       return answers.tool ? t.thinkingThrough(accountTitle(answers.tool), localCliShortNames[answers.tool]) : t.thinkingExistingAccount
     case 'company-key':
       return t.thinkingCompanyKey(apiKeyProviderOptions.find((option) => option.provider === answers.apiKeyProvider)?.label ?? answers.apiKeyProvider)

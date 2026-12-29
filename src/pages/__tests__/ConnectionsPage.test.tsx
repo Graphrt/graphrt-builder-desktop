@@ -305,7 +305,7 @@ describe('ConnectionsPage local CLI models', () => {
     expect(screen.getByRole('combobox', { name: 'Claude Code model' })).toHaveAttribute('data-value', 'default')
     fireEvent.click(screen.getByRole('button', { name: 'Turn off Claude Code' }))
     expect(await screen.findByRole('button', { name: 'Turn on Claude Code' })).toBeInTheDocument()
-    expect(await sampleCredentialsBackend.getDefaultModel()).toEqual({ provider: 'openai', name: 'gpt-4o-mini' })
+    expect(await sampleCredentialsBackend.getDefaultModel()).toEqual({ provider: 'openai', name: 'gpt-5.4-mini' })
   })
 
   it('looks for the CLIs again on Detect again', async () => {
@@ -635,5 +635,16 @@ describe('ConnectionsPage MCP servers', () => {
     expect(await screen.findByRole('button', { name: 'Sign in to upwork' })).toBeInTheDocument()
     expect(cancelSpy).toHaveBeenCalledWith('upwork')
     expect(screen.queryByText(/Could not sign in/)).not.toBeInTheDocument()
+  })
+})
+
+describe('ConnectionsPage when the default model is being shut down', () => {
+  afterEach(() => localStorage.removeItem('graphrt.sample.today'))
+
+  it('says so on the AI models tab, with both prices and the switch', async () => {
+    localStorage.setItem('graphrt.sample.today', '2027-01-13')
+    renderConnectionsPage()
+    expect(await screen.findByText('OpenAI shuts down gpt-4o-mini on 14 January 2027')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Switch to gpt-5.4-mini' })).toBeInTheDocument()
   })
 })

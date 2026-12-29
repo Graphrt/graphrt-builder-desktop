@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom'
 import { ErrorHelpNotice } from '@/components/errors/ErrorHelpNotice'
+import type { ClosedModelFailure } from '@/lib/errorHelp'
 import { pluginNameFromNodeType } from '@/lib/errorHelp'
 import { buildFixStepPath } from './fixStepRequest'
 import { humanizeRunError } from './runErrorText'
@@ -62,14 +63,16 @@ interface ErrorExplanationProps {
   errorType?: string | null
   /** The step's node type, to name the plugin the error came from. */
   nodeType?: string | null
+  /** The vendor shut the step's model down: says which model and what to switch to. */
+  closedModel?: ClosedModelFailure | null
 }
 
 /**
  * The error in plain words. With a known error kind: what to do next, a button to the fix and
  * the original message in view; otherwise the raw text one click away.
  */
-export function ErrorExplanation({ rawError, stepDetail, fixStepPath, errorType = null, nodeType = null }: ErrorExplanationProps) {
-  const { summary, help } = humanizeRunError(rawError, stepDetail, errorType)
+export function ErrorExplanation({ rawError, stepDetail, fixStepPath, errorType = null, nodeType = null, closedModel = null }: ErrorExplanationProps) {
+  const { summary, help } = humanizeRunError(rawError, stepDetail, errorType, closedModel)
   const fixLink = fixStepPath && (
     <Link to={fixStepPath} className="text-[13px] font-medium">
       {messages().agentRun.askTheBuilderToFixThis}
@@ -205,7 +208,7 @@ export function StepDetails({ step, id, fixAgentId, agentId }: StepDetailsProps)
       <SkillAndLearningNotes step={step} agentId={agentId} />
       {step.isModelStep && <ModelText step={step} />}
       {step.nodeType === 'agent' && <AgentStepRunSummary step={step} />}
-      {step.errorMessage && step.iteration === null && <ErrorExplanation rawError={step.errorMessage} stepDetail={step.stepDetail} errorType={step.errorType} nodeType={step.nodeType} fixStepPath={fixAgentId ? buildFixStepPath(fixAgentId, step) : null} />}
+      {step.errorMessage && step.iteration === null && <ErrorExplanation rawError={step.errorMessage} stepDetail={step.stepDetail} errorType={step.errorType} closedModel={step.closedModel} nodeType={step.nodeType} fixStepPath={fixAgentId ? buildFixStepPath(fixAgentId, step) : null} />}
       {step.retryCount > 0 && (
         <span className="text-[13px] text-body">
           {messages().agentRun.retried}{' '}{step.retryCount === 1 ? messages().agentRun.retriedOnce : messages().agentRun.retriedTimes(step.retryCount)}

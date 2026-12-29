@@ -123,3 +123,17 @@ async fn a_metered_model_counts_calls_inside_a_build_only() {
     call(&model).await;
     assert!((meter.spent_idr() - after_one).abs() < 0.01);
 }
+
+#[test]
+fn every_model_the_app_suggests_on_a_paid_provider_has_its_own_build_price() {
+    let config = super::config();
+    for (provider, model) in crate::model_lifecycle::suggested_models() {
+        if !crate::engine::prices::is_paid_provider(&provider) {
+            continue;
+        }
+        assert!(config.models.contains_key(&model), "{provider}/{model} has no price in build_spend.yaml");
+        let (input, output) = crate::engine::prices::list_price(&provider, &model).expect("a list price");
+        let price = &config.models[&model];
+        assert_eq!((price.input, price.output), (input, output), "{model}: the same as engine/prices.rs");
+    }
+}

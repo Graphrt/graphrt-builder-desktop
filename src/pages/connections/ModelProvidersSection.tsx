@@ -25,6 +25,7 @@ import { useGraphrtCreditBalance } from '@/hooks/useGraphrtCreditBalance'
 import { LowCreditBanner } from '@/components/credit/LowCreditBanner'
 import { GraphrtCreditCard } from './GraphrtCreditCard'
 import { GraphrtCreditForm } from './GraphrtCreditForm'
+import { DefaultModelClosingNotice } from '@/components/models/ClosingModelNotices'
 
 /** Same column rule as the Apps grid, so cards line up across tabs; every row as tall as the tallest card. */
 export const connectionCardGridClassNames = 'grid auto-rows-fr grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3'
@@ -260,6 +261,7 @@ export function ModelProvidersSection({ connections, defaultModel, loadError, on
       {!loadError && !connections && <ConnectionsNotice>{messages().connections.loadingAiModels}</ConnectionsNotice>}
       {connections && countConnectedModels(connections) === 0 && <NoModelYet hasLocalCli={localCliConnections.some((connection) => connection.localCli?.installed)} />}
       <LowCreditBanner balance={creditBalanceState.data} />
+      {defaultModel && <DefaultModelClosingNotice key={`${defaultModel.provider}:${defaultModel.name}`} place="connections" onSwitched={() => void onKeysChanged()} />}
       {connections?.some((connection) => connection.provider === 'graphrt' && connection.state !== 'available') && (
         <p className="m-0 text-[13px] leading-normal text-muted">{messages().graphrtCredit.chooseHint}</p>
       )}

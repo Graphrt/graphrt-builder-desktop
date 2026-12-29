@@ -446,6 +446,16 @@ pub fn get_default_model(state: State<'_, AppState>) -> AppResult<ModelChoice> {
     credentials::default_model(&state.credentials, &state.db)
 }
 
+/// The saved default model when its vendor shut it down or will soon: the date, the model to switch to and both
+/// prices (Connections and the builder say so and offer the switch). `None` otherwise.
+#[crate::host::command]
+pub fn get_default_model_closing(
+    state: State<'_, AppState>,
+) -> AppResult<Option<crate::agent_graph::closing_models::ClosingModel>> {
+    let choice = credentials::default_model(&state.credentials, &state.db)?;
+    Ok(crate::agent_graph::closing_models::closing_default(&choice, crate::model_lifecycle::today()))
+}
+
 #[crate::host::command]
 pub fn set_default_model(state: State<'_, AppState>, choice: ModelChoice) -> AppResult<()> {
     if choice.name.trim().is_empty() {

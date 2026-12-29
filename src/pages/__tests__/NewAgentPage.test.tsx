@@ -147,7 +147,7 @@ describe('NewAgentPage', () => {
 
     const picker = await screen.findByRole('combobox', { name: 'Model for new agents' })
     await waitFor(async () => expect((await optionGroups(userEvent.setup(), picker)).map((group) => group.label)).toEqual(['DeepSeek', 'OpenAI', 'Ollama']))
-    expect((await optionGroups(userEvent.setup(), picker))[1].options).toEqual(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'o3-mini'])
+    expect((await optionGroups(userEvent.setup(), picker))[1].options).toEqual(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-6-luna'])
     await chooseOption(picker, 'openai:gpt-4.1')
 
     await waitFor(() => expect(setDefaultModelSpy).toHaveBeenCalledWith({ provider: 'openai', name: 'gpt-4.1' }))
@@ -476,5 +476,32 @@ describe('NewAgentPage', () => {
   it('ignores an unknown ?template=', () => {
     renderNewAgentPage(newAgentTemplatePath('no-such-template'))
     expect(screen.getByLabelText('Describe the job')).toHaveValue('')
+  })
+})
+
+describe('NewAgentPage when the default model is being shut down', () => {
+  beforeEach(() => resetSampleCredentials())
+  afterEach(() => localStorage.removeItem('graphrt.sample.today'))
+
+  it('shows the note, and the note and the model picker always show the same default', async () => {
+    localStorage.setItem('graphrt.sample.today', '2027-01-20')
+    renderNewAgentPage()
+    expect(await screen.findByText('This build uses gpt-5.4-mini because gpt-4o-mini, your default model, was shut down.')).toBeInTheDocument()
+    const picker = await screen.findByRole('combobox', { name: 'Model for new agents' })
+    expect(picker).toHaveTextContent('gpt-4o-mini')
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to gpt-5.4-mini' }))
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('gpt-5.4-mini'))
+    await waitFor(() => expect(screen.queryByText(/your default model, was shut down/)).not.toBeInTheDocument())
+  })
+
+  it('takes the note away when another model is picked in the picker', async () => {
+    localStorage.setItem('graphrt.sample.today', '2027-01-20')
+    renderNewAgentPage()
+    expect(await screen.findByText(/your default model, was shut down/)).toBeInTheDocument()
+    await sampleCredentialsBackend.setDefaultModel({ provider: 'openai', name: 'gpt-4o-mini' })
+    const { setDefaultModel } = await import('@/api/credentials')
+    await setDefaultModel({ provider: 'openai', name: 'gpt-5.4' })
+    await waitFor(() => expect(screen.queryByText(/your default model, was shut down/)).not.toBeInTheDocument())
+    expect(screen.getByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('gpt-5.4')
   })
 })

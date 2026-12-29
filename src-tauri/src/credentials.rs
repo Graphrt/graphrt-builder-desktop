@@ -57,13 +57,19 @@ const ALL_PROVIDERS: [ModelProvider; 15] = [
     ModelProvider::QwenCodeCli,
 ];
 
-/// Key-based providers in fallback order, with the small model recommended for each.
-pub(crate) const RECOMMENDED_MODELS: [(ModelProvider, &str); 4] = [
-    (ModelProvider::Openai, "gpt-4o-mini"),
-    (ModelProvider::Anthropic, "claude-haiku-5-5"),
-    (ModelProvider::Gemini, "gemini-3.8-flash"),
-    (ModelProvider::Deepseek, "deepseek-chat"),
-];
+/// Key-based providers, in fallback order.
+pub(crate) const KEYED_PROVIDERS: [ModelProvider; 4] =
+    [ModelProvider::Openai, ModelProvider::Anthropic, ModelProvider::Gemini, ModelProvider::Deepseek];
+
+/// The small model recommended on a key-based provider. The names live in `src/lib/modelLifecycle.json`, which
+/// the screens read too (see [`crate::model_lifecycle`]); OpenAI's is the default of a person with only an
+/// OpenAI key and the builder's model.
+pub(crate) fn recommended_keyed_model(provider: ModelProvider) -> Option<&'static str> {
+    if !KEYED_PROVIDERS.contains(&provider) {
+        return None;
+    }
+    crate::model_lifecycle::recommended(provider.registry_name())
+}
 
 /// DeepSeek's OpenAI-compatible endpoint (graphrt's OpenAI client also reads
 /// `deepseek-reasoner`'s `reasoning_content`).
@@ -1006,7 +1012,8 @@ fn build_keyed_model(provider: ModelProvider, api_key: String) -> AppResult<Arc<
             return Err(AppError::Internal(format!("{} does not use an API key", provider.registry_name())))
         }
     };
-    Ok(model)
+    // Settings a model of the vendor refuses are left out or changed before each request (`model_rules`).
+    Ok(crate::model_rules::RuleFittedModel::around(provider.registry_name(), model))
 }
 
 /// Ollama through its OpenAI-compatible endpoint `<base_url>/v1`, with no key.
@@ -1031,7 +1038,7 @@ pub fn build_model_registry(store: &CredentialStore, db: &Database) -> AppResult
             Err(error) => log::warn!("Graphrt Credit is not available: {error}"),
         }
     }
-    for (provider, _) in RECOMMENDED_MODELS {
+    for provider in KEYED_PROVIDERS {
         if let Some(api_key) = store.read_api_key(provider)? {
             registry.add(provider.registry_name(), build_keyed_model(provider, api_key)?);
         }
@@ -1086,7 +1093,7 @@ pub fn recommended_model(db: &Database, provider: ModelProvider) -> Option<Strin
     if provider == ModelProvider::Bedrock {
         return crate::bedrock::load(db).and_then(|settings| settings.first_model().map(str::to_owned));
     }
-    RECOMMENDED_MODELS.iter().find(|(known, _)| *known == provider).map(|(_, name)| (*name).to_owned())
+    recommended_keyed_model(provider).map(str::to_owned)
 }
 
 /// Adds every local CLI the user turned on and that is installed. `detect` gives the
@@ -1116,8 +1123,7 @@ fn model_from_settings(db: &Database) -> Option<ModelChoice> {
 }
 
 /// The default model from settings, falling back to the first configured provider's
-/// recommended small model (openai → gpt-4o-mini, anthropic → claude-haiku-5-5,
-/// gemini → gemini-3.8-flash). Ollama is used only when chosen explicitly in
+/// recommended small model ([`recommended_keyed_model`]: openai, anthropic, gemini, deepseek). Ollama is used only when chosen explicitly in
 /// settings, since it may not be running. `MissingCredentials` if none is usable.
 pub fn default_model(store: &CredentialStore, db: &Database) -> AppResult<ModelChoice> {
     if let Some(choice) = model_from_settings(db) {
@@ -1143,9 +1149,11 @@ pub fn default_model(store: &CredentialStore, db: &Database) -> AppResult<ModelC
             name: crate::graphrt_credit::AUTO_MODEL.to_owned(),
         });
     }
-    for (provider, model_name) in RECOMMENDED_MODELS {
-        if store.is_configured(provider, db)? {
-            return Ok(ModelChoice { provider, name: model_name.to_owned() });
+    for provider in KEYED_PROVIDERS {
+        if let Some(model_name) = recommended_keyed_model(provider) {
+            if store.is_configured(provider, db)? {
+                return Ok(ModelChoice { provider, name: model_name.to_owned() });
+            }
         }
     }
     // The company's own Azure OpenAI, with its first deployment.
@@ -1168,6 +1176,33 @@ pub fn default_model(store: &CredentialStore, db: &Database) -> AppResult<ModelC
         }
     }
     Err(AppError::MissingCredentials(NO_MODEL_CONNECTED.into()))
+}
+
+/// [`default_model`] for the work the app does with it (the builder, its checks, a judge): a saved default its
+/// vendor shut down on or before `today` is replaced by the model the list names for it (on the same provider),
+/// so building goes on. The saved setting stays as it is: Connections and the builder say it closed and offer
+/// the switch. Before the closing day the saved model is used as it is.
+///
+/// # Errors
+/// As [`default_model`].
+pub fn working_default_model(
+    store: &CredentialStore,
+    db: &Database,
+    today: chrono::NaiveDate,
+) -> AppResult<ModelChoice> {
+    let choice = default_model(store, db)?;
+    match crate::model_lifecycle::closing(choice.provider.registry_name(), &choice.name, today) {
+        Some(closing) if closing.closed => {
+            log::info!(
+                "the default model {} closed on {}: {} is used instead until the person picks another",
+                choice.name,
+                closing.closes,
+                closing.replacement
+            );
+            Ok(ModelChoice { provider: choice.provider, name: closing.replacement })
+        }
+        _ => Ok(choice),
+    }
 }
 
 /// What `MissingCredentials` names when no model can be used at all.
@@ -1377,7 +1412,7 @@ mod tests {
     #[test]
     fn registry_with_all_keys_has_all_providers() {
         let store = CredentialStore::in_memory();
-        for (provider, _) in RECOMMENDED_MODELS {
+        for provider in KEYED_PROVIDERS {
             store.set_api_key(provider, SECRET_KEY).unwrap();
         }
         let registry = build_model_registry(&store, &test_database()).unwrap();
@@ -1425,7 +1460,71 @@ mod tests {
 
         store.set_api_key(ModelProvider::Openai, SECRET_KEY).unwrap();
         let choice = default_model(&store, &db).unwrap();
-        assert_eq!(choice, ModelChoice { provider: ModelProvider::Openai, name: "gpt-4o-mini".into() });
+        assert_eq!(choice, ModelChoice { provider: ModelProvider::Openai, name: "gpt-5.4-mini".into() });
+    }
+
+    fn day(text: &str) -> chrono::NaiveDate {
+        chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn a_saved_default_is_used_until_its_closing_day_and_replaced_from_then_on() {
+        let store = CredentialStore::in_memory();
+        let db = test_database();
+        store.set_api_key(ModelProvider::Openai, SECRET_KEY).unwrap();
+        db.set_setting(SETTING_DEFAULT_PROVIDER, "openai").unwrap();
+        db.set_setting(SETTING_DEFAULT_MODEL, "gpt-4o-mini").unwrap();
+        let before = working_default_model(&store, &db, day("2027-01-13")).unwrap();
+        assert_eq!(before.name, "gpt-4o-mini", "nothing changes before the day");
+        let after = working_default_model(&store, &db, day("2027-01-14")).unwrap();
+        assert_eq!(after, ModelChoice { provider: ModelProvider::Openai, name: "gpt-5.4-mini".into() });
+        // The setting itself is the person's: it stays until they switch.
+        assert_eq!(default_model(&store, &db).unwrap().name, "gpt-4o-mini");
+        assert_eq!(db.get_setting(SETTING_DEFAULT_MODEL).unwrap().as_deref(), Some("gpt-4o-mini"));
+    }
+
+    /// Each request to a provider with the person's key is fitted to the model's rules on its way out
+    /// (`model_rules::RuleFittedModel`): the builder, its plan, the judges and every run get it.
+    #[test]
+    fn every_model_with_a_key_is_fitted_to_its_rules_before_each_request() {
+        let store = CredentialStore::in_memory();
+        let db = test_database();
+        store.set_api_key(ModelProvider::Openai, SECRET_KEY).unwrap();
+        store.set_api_key(ModelProvider::Anthropic, SECRET_KEY).unwrap();
+        let registry = build_model_registry(&store, &db).unwrap();
+        for provider in ["openai", "anthropic"] {
+            let model = registry.get(provider).unwrap();
+            let shown = format!("{model:?}");
+            assert!(shown.starts_with(&format!("RuleFittedModel {{ provider: \"{provider}\"")), "{provider}");
+        }
+    }
+
+    #[test]
+    fn azure_openai_and_graphrt_credit_defaults_are_never_replaced() {
+        let store = CredentialStore::in_memory();
+        let db = test_database();
+        store.set_api_key(ModelProvider::Graphrt, SECRET_KEY).unwrap();
+        let credit = working_default_model(&store, &db, day("2027-02-26")).unwrap();
+        assert_eq!(credit.provider, ModelProvider::Graphrt);
+        assert_eq!(credit.name, crate::graphrt_credit::AUTO_MODEL);
+
+        let azure = CredentialStore::in_memory();
+        let azure_db = test_database();
+        crate::azure_openai::save(
+            &azure_db,
+            &crate::azure_openai::AzureOpenAiSettings {
+                endpoint: "https://acme.openai.azure.com".into(),
+                deployments: vec!["gpt-4o-mini".into()],
+                api_version: None,
+                embedding_deployment: None,
+            },
+        )
+        .unwrap();
+        azure.set_api_key(ModelProvider::AzureOpenai, SECRET_KEY).unwrap();
+        azure_db.set_setting(SETTING_DEFAULT_PROVIDER, "azure-openai").unwrap();
+        azure_db.set_setting(SETTING_DEFAULT_MODEL, "gpt-4o-mini").unwrap();
+        let choice = working_default_model(&azure, &azure_db, day("2027-02-26")).unwrap();
+        assert_eq!(choice, ModelChoice { provider: ModelProvider::AzureOpenai, name: "gpt-4o-mini".into() });
     }
 
     #[test]

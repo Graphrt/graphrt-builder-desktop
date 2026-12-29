@@ -85,6 +85,8 @@ export interface RunSummary {
   /** Files the run made that are still on this computer (`src-tauri/src/run_files.rs`). */
   files: RunFile[]
   errorMessage: string | null
+  /** The vendor shut the failing step's model down (`closed_model` of `run_failed`). */
+  closedModel?: unknown
   /** Tokens and money against the agent's spending limit (`src-tauri/src/run_budget.rs`); null when unreadable. */
   budget: RunBudget | null
   /** The budget could not be worked out. */

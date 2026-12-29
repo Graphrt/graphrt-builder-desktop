@@ -12,6 +12,8 @@ export interface SampleVersionSeed {
   changeSummary: string
   createdAt: string
   steps: FlowStep[]
+  /** OpenAI model per model step id; a model step not named here uses gpt-4o-mini. */
+  models?: Record<string, string>
 }
 
 export interface SampleAgentSeed {

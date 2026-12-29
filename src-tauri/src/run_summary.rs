@@ -130,6 +130,9 @@ pub struct RunSummary {
     /// Files the run made that are still on this computer (see [`crate::run_files`]).
     pub files: Vec<RunFile>,
     pub error_message: Option<String>,
+    /// The step that ended the run failed because its vendor shut its model down (`closed_model` of `run_failed`,
+    /// see `engine::driver`): the screens say which model and what to switch to in the person's language.
+    pub closed_model: Option<Json>,
     /// Tokens and money against the agent's spending limit; `None` before it is worked out.
     pub budget: Option<crate::run_budget::RunBudget>,
     /// The budget could not be worked out (the card says so instead of showing nothing).
@@ -235,6 +238,13 @@ pub fn summarize_run(run: &Run, events: &[Json]) -> RunSummary {
         rejected_visuals: visuals.rejected,
         files: collect_run_files(run, events),
         error_message: run.error_message.clone(),
+        closed_model: events
+            .iter()
+            .rev()
+            .find(|event| event["type"] == "run_failed")
+            .and_then(|event| event.get("closed_model"))
+            .filter(|value| value.is_object())
+            .cloned(),
         budget: None,
         budget_unavailable: false,
     }

@@ -52,6 +52,9 @@ export interface LatestRevision {
   versionBefore: number
   versionAfter: number
   isUndone: boolean
+  /** The agent's version right after this change or its last Undo/Redo: a later save elsewhere (the model switch)
+   * makes another one current, and Undo then would bring back what that save replaced. */
+  currentVersion: number
 }
 
 interface UseAgentRevisionsOptions {
@@ -117,7 +120,7 @@ export function useAgentRevisions({ agentId, currentVersion, onAgentChanged }: U
       })
       // An answer or a question back saves no version: there is nothing to undo.
       if (revision.agent.currentVersion !== currentVersion) {
-        setLatestRevision({ exchangeId, versionBefore: currentVersion, versionAfter: revision.agent.currentVersion, isUndone: false })
+        setLatestRevision({ exchangeId, versionBefore: currentVersion, versionAfter: revision.agent.currentVersion, isUndone: false, currentVersion: revision.agent.currentVersion })
       }
     } catch (revisionError) {
       if (isBackendErrorWithCode(revisionError, 'stopped')) {
@@ -152,9 +155,9 @@ export function useAgentRevisions({ agentId, currentVersion, onAgentChanged }: U
     setIsBusy(true)
     setUndoErrorMessage(null)
     try {
-      await restoreAgentVersion(agentId, restoredVersion)
+      const restored = await restoreAgentVersion(agentId, restoredVersion)
       await onAgentChanged(null)
-      if (isMountedRef.current) setLatestRevision({ ...latestRevision, isUndone: !latestRevision.isUndone })
+      if (isMountedRef.current) setLatestRevision({ ...latestRevision, isUndone: !latestRevision.isUndone, currentVersion: restored.currentVersion })
     } catch (undoError) {
       if (isMountedRef.current) setUndoErrorMessage(messages().builder.couldNotRestoreVRestoredversionReason(restoredVersion, describeError(undoError)))
     } finally {
@@ -178,7 +181,7 @@ export function useAgentRevisions({ agentId, currentVersion, onAgentChanged }: U
       versionAfter: nodesEdit.versionAfter,
     }
     setExchanges((previousExchanges) => [...previousExchanges, exchange])
-    setLatestRevision({ exchangeId, versionBefore: nodesEdit.versionBefore, versionAfter: nodesEdit.versionAfter, isUndone: false })
+    setLatestRevision({ exchangeId, versionBefore: nodesEdit.versionBefore, versionAfter: nodesEdit.versionAfter, isUndone: false, currentVersion: nodesEdit.versionAfter })
     setUndoErrorMessage(null)
   }
 

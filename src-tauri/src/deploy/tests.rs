@@ -203,7 +203,7 @@ fn compatibility_and_the_model_fix_make_a_new_version() {
     let fix = report.items[0].fix.clone().unwrap();
     let agent = harness.service.apply_model_fix(&harness.agent.id, &fix).unwrap();
     assert_eq!(agent.current_version, harness.agent.current_version + 1);
-    assert!(agent.flow_yaml.contains("openai") && agent.flow_yaml.contains("gpt-4o-mini"));
+    assert!(agent.flow_yaml.contains("openai") && agent.flow_yaml.contains("gpt-5.4-mini"));
     let after = harness.service.check_compatibility(&agent, &[], false).unwrap();
     assert!(after.ready, "{:?}", after.items);
     assert!(harness.service.apply_model_fix(&agent.id, &CompatibilityFix::SwitchWhatsAppToCloud).is_err());
@@ -2307,6 +2307,20 @@ fn an_own_server_file_keeps_the_money_limit_with_prices_alone_and_refuses_unpric
     assert_eq!(prices["providers"], serde_json::json!([]), "{prices}");
     assert!(prices["prices"]["openai"]["gpt-4o-mini"].is_object(), "{prices}");
 
+    // A dated name goes with its own price: graphrt looks prices up by the exact name.
+    let dated_flow =
+        FLOW.replace("provider: openai, name: gpt-4o-mini", "provider: anthropic, name: claude-haiku-4-5-20251001");
+    let dated = create_task(&harness.db, "Dated", &dated_flow);
+    release_latest(&harness.db, &dated.id);
+    crate::engine::spending::save(&harness.db, &dated.id, money).unwrap();
+    let path = harness.service.export_agent_file(&dated.id, &folder.path().join("dated.grt")).unwrap();
+    let bundle =
+        graphrt_bundle::Bundle::open(&std::fs::read(path).unwrap(), &graphrt_bundle::OpenOptions::default()).unwrap();
+    assert_eq!(bundle.manifest().limits.map(|limits| limits.max_cost_micros), Some(Some(50_000)));
+    let (_, prices) = bundle.providers_config().expect("prices go with a money limit");
+    let prices: serde_json::Value = serde_json::from_str(prices).unwrap();
+    assert!(prices["prices"]["anthropic"]["claude-haiku-4-5-20251001"].is_object(), "{prices}");
+
     let unpriced = create_task(&harness.db, "Unpriced", &FLOW.replace("gpt-4o-mini", "gpt-9"));
     release_latest(&harness.db, &unpriced.id);
     crate::engine::spending::save(&harness.db, &unpriced.id, money).unwrap();
@@ -3714,4 +3728,32 @@ esac"#;
     assert!(!listed.supported && listed.keys.is_empty(), "Fly.io has one key");
     let error = harness.service.add_named_api_key(&harness.agent.id, "ci").await.unwrap_err();
     assert!(error.to_string().contains("AWS"), "{error}");
+}
+
+/// The online copy goes with each step fitted to its model, and the check before it goes online says what changes
+/// and what a model online refuses that nothing could fit.
+#[test]
+fn the_check_names_the_settings_the_online_copy_fits() {
+    let flow = FLOW.replace(
+        "model: { provider: openai, name: gpt-4o-mini }",
+        "model: { provider: anthropic, name: claude-opus-5-5, completion_params: { temperature: 0.2 } }",
+    );
+    let harness = harness(&flow);
+    let agent = create_task(&harness.db, "Fit", &flow);
+    let report = harness.service.check_compatibility(&agent, &[], false).unwrap();
+    let item = report.items.iter().find(|item| item.id == "model:settings").expect("the fitted settings are named");
+    assert!(item.detail.contains("Answer (claude-opus-5-5): temperature is left out."), "{}", item.detail);
+    assert_eq!(agent.flow_yaml, flow, "the saved agent keeps what was written");
+
+    // A backup is never changed: the check says what it does not take.
+    let backup = FLOW.replace(
+        "model: { provider: openai, name: gpt-4o-mini }",
+        "model: { provider: openai, name: gpt-5.4-mini, completion_params: { temperature: 0.3 }, fallbacks: [ { provider: anthropic, name: claude-haiku-5-5 } ] }",
+    );
+    let (_, changes) = crate::agent_graph::model_fit::fit_document(&backup);
+    let lines: Vec<String> = changes.iter().map(|change| compatibility::describe_fit_change(None, change)).collect();
+    assert_eq!(
+        lines,
+        ["Answer: the backup model claude-haiku-5-5 does not take temperature, so online it may refuse the call."]
+    );
 }

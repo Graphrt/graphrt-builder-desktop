@@ -50,7 +50,7 @@ outputs: [{ variable: summary, value_selector: [writer, text] }]
 
 `llm` - ask a model. Outputs `text` (and `structured_output` when enabled):
 ```yaml
-model: { provider: openai, name: gpt-4o-mini, completion_params: { temperature: 0.2 } }
+model: { provider: openai, name: gpt-5.4-mini, completion_params: { temperature: 0.2 } }
 prompt_template:
   - { role: system, text: "You are ..." }
   - { role: user, text: "{{#start.question#}}" }
@@ -71,7 +71,7 @@ revise: { max_rounds: 2, checks: { forbid: [{ text: ";", message: "use a full st
 
 `agent` - model with tool loop, only when the order of the work is not known in advance (see the rules). Outputs `text`:
 ```yaml
-model: { provider: anthropic, name: claude-sonnet-4-5 }
+model: { provider: anthropic, name: claude-sonnet-5-6 }
 instruction: "You are ..."
 query: "{{#start.request#}}"
 max_iterations: 6                        # at most 8
@@ -88,14 +88,14 @@ pii_guard: block                         # warn for customer records or a chatbo
 
 `question-classifier` (branch) - outputs `class_id`; edges use the class id as handle:
 ```yaml
-model: { provider: openai, name: gpt-4o-mini }
+model: { provider: openai, name: gpt-5.4-mini }
 query_variable_selector: [start, message]
 classes: [{ id: billing, name: Billing questions }, { id: other, name: Anything else }]
 ```
 
 `parameter-extractor` - outputs each parameter:
 ```yaml
-model: { provider: openai, name: gpt-4o-mini }
+model: { provider: openai, name: gpt-5.4-mini }
 query: [start, message]
 parameters: [{ name: city, type: string, description: Destination city, required: true }]
 ```

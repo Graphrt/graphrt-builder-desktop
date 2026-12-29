@@ -1475,7 +1475,7 @@ fn a_chatbot_build_shows_a_working_chatbot_that_passes_every_check() {
         None,
         language::Language::English,
     );
-    assert!(chatbot_request.contains(prompt::EXAMPLE_CHATBOT.trim_end()));
+    assert!(chatbot_request.contains(&prompt::with_current_models(prompt::EXAMPLE_CHATBOT.trim_end())));
     assert!(chatbot_request.contains("template: \"true\""));
     // Each step that writes to the customer names the language rule with examples (see guides/chatbot.md).
     assert_eq!(prompt::EXAMPLE_CHATBOT.matches("English if they write English").count(), 2);
@@ -2097,4 +2097,19 @@ mod unavailable_providers_message_tests {
             "model nodes use provider(s) gemini that are not set up for this team; use provider `openai` with model `gpt-4o-mini`"
         );
     }
+}
+
+/// A saved default that its vendor already shut down (gpt-5, 11 December 2026) never reaches the builder: it builds
+/// with the replacement, and the setting stays the person's.
+#[test]
+fn the_builder_never_uses_a_saved_default_that_was_shut_down() {
+    let db = test_database();
+    let credentials = CredentialStore::in_memory();
+    credentials.set_api_key(ModelProvider::Openai, "sk-test").unwrap();
+    db.set_setting(credentials::SETTING_DEFAULT_PROVIDER, "openai").unwrap();
+    db.set_setting(credentials::SETTING_DEFAULT_MODEL, "gpt-5").unwrap();
+    let builder = resolve_builder_model(&db, &credentials).unwrap();
+    // gpt-5's own replacement on the list.
+    assert_eq!(builder.choice.name, "gpt-5.4");
+    assert_eq!(db.get_setting(credentials::SETTING_DEFAULT_MODEL).unwrap().as_deref(), Some("gpt-5"));
 }

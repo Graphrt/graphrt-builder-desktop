@@ -1,5 +1,6 @@
 import { BackendError } from '@/api/client'
-import { getDefaultModel } from '@/api/credentials'
+import { useEffect } from 'react'
+import { defaultModelChangedEvent, getDefaultModel } from '@/api/credentials'
 import type { ModelChoice } from '@/api/types'
 import { useAsyncData, type AsyncDataState } from './useAsyncData'
 
@@ -20,11 +21,25 @@ export async function readDefaultModelOrNull(): Promise<ModelChoice | null> {
 }
 
 /**
- * Loads the default model once on mount; `data` is null while loading and when none is set,
- * so check `isLoading` to tell them apart.
+ * Calls `reload` whenever the default model changes anywhere in the app (`setDefaultModel`), so two parts of one
+ * screen that show it never disagree.
+ */
+export function useReloadOnDefaultModelChange(reload: () => unknown): void {
+  useEffect(() => {
+    const listener = () => void reload()
+    window.addEventListener(defaultModelChangedEvent, listener)
+    return () => window.removeEventListener(defaultModelChangedEvent, listener)
+  }, [reload])
+}
+
+/**
+ * Loads the default model on mount and again whenever it changes; `data` is null while loading and when none is
+ * set, so check `isLoading` to tell them apart.
  *
  * @returns `{ data: ModelChoice | null, error, isLoading, reload }` (AsyncDataState<ModelChoice | null>)
  */
 export function useDefaultModel(): AsyncDataState<ModelChoice | null> {
-  return useAsyncData(readDefaultModelOrNull, [])
+  const state = useAsyncData(readDefaultModelOrNull, [])
+  useReloadOnDefaultModelChange(state.reload)
+  return state
 }

@@ -51,6 +51,10 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
     let mut calls: HashMap<String, StepCalls> = HashMap::new();
     let mut limit_reached = run.error_message.as_deref().is_some_and(is_budget_stop);
     let mut run_tokens = 0_u64;
+    // Prices are the ones of the run's day: a model whose price changed since keeps the cost it had.
+    let day = chrono::DateTime::parse_from_rfc3339(&run.started_at)
+        .map(|started| started.date_naive())
+        .unwrap_or_else(|_| crate::model_lifecycle::today());
     for event in events {
         let text = |name: &str| event.get(name).and_then(Json::as_str);
         match text("type") {
@@ -96,7 +100,7 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
                 let model = models.model_of(text("frame").unwrap_or_default(), text("node_id").unwrap_or_default());
                 let step_calls = text("exec_id").and_then(|exec_id| calls.get(exec_id)).cloned().unwrap_or_default();
                 // A step that used tokens with a model nobody can name has an unknown cost.
-                let step_cost = model.and_then(|model| step_calls.cost(&model, &usage));
+                let step_cost = model.and_then(|model| step_calls.cost(&model, &usage, day));
                 cost_micros = cost_micros.zip(step_cost).map(|(total, cost)| total.saturating_add(cost));
             }
             _ => {}
@@ -117,9 +121,9 @@ struct StepCalls {
 impl StepCalls {
     /// The cost of the step's `usage`: at `main`'s price, except the share of the calls a backup
     /// answered, at that backup's price. `None` when a paid model of it has no price.
-    fn cost(&self, main: &(String, String), usage: &graphrt_core::Usage) -> Option<u64> {
+    fn cost(&self, main: &(String, String), usage: &graphrt_core::Usage, day: chrono::NaiveDate) -> Option<u64> {
         if self.backups.is_empty() {
-            return price_of(&main.0, &main.1, usage);
+            return price_of(&main.0, &main.1, usage, day);
         }
         let calls = self.turns.max(self.backups.len() as u64).max(1);
         let mut total = 0_u64;
@@ -135,7 +139,7 @@ impl StepCalls {
             by_model.push((main, main_calls));
         }
         for (model, count) in by_model {
-            total = total.saturating_add(price_of(&model.0, &model.1, &share(usage, count, calls))?);
+            total = total.saturating_add(price_of(&model.0, &model.1, &share(usage, count, calls), day)?);
         }
         Some(total)
     }
@@ -195,14 +199,14 @@ fn read_usage(usage: &Json) -> Option<graphrt_core::Usage> {
 }
 
 /// The cost of `usage` on `provider/name`: `Some(0)` for a model on this computer, `None`
-/// for a paid model without a known price.
-fn price_of(provider: &str, name: &str, usage: &graphrt_core::Usage) -> Option<u64> {
+/// for a paid model without a known price. `day`: the run's, whose prices count.
+fn price_of(provider: &str, name: &str, usage: &graphrt_core::Usage, day: chrono::NaiveDate) -> Option<u64> {
     if !crate::engine::prices::is_paid_provider(provider) {
         return Some(0);
     }
-    let mut registry = graphrt_llm::ModelRegistry::new();
-    crate::engine::prices::add_list_prices(&mut registry);
-    registry.price(provider, name).map(|price| price.cost_micros(usage))
+    // The same price a run's registry and an online copy's price file give this exact name.
+    let (input, output) = crate::engine::prices::list_price_on(provider, name, day)?;
+    graphrt_llm::registry::Price::new(input, output).ok().map(|price| price.cost_micros(usage))
 }
 
 /// The model of each step, per workflow (the run's own, and each helper agent's).

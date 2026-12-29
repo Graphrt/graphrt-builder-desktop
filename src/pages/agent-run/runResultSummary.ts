@@ -1,4 +1,5 @@
 import { getHost } from '@/host'
+import { explainClosedModel, readClosedModel } from '@/lib/errorHelp'
 import type { PartialFailure, RunSummary } from '@/api/runSummaryTypes'
 import type { RunResultStat } from '@/pages/agent-run/testRunTypes'
 import type { StatusPillTone } from './StatusPill'
@@ -198,12 +199,20 @@ function describeOne(failure: PartialFailure): string {
   return describe(failure.failed, failure.total, failure.title || failure.stepId, failure.firstError)
 }
 
+/** Why a run failed: for a model its vendor shut down, which one and what to switch to in the app's language. */
+function describeFailure(summary: RunSummary): string | null {
+  const closedModel = readClosedModel(summary.closedModel)
+  if (!closedModel) return summary.errorMessage ?? null
+  const help = explainClosedModel(closedModel)
+  return `${help.headline}. ${help.nextStep}`
+}
+
 function describeStatus(summary: RunSummary): string {
   switch (summary.status) {
     case 'succeeded':
       return summary.partial.length > 0 ? messages().agentRun.finishedInPart : messages().agentRun.theRunFinished
     case 'failed':
-      return messages().agentRun.runDidNotFinish(summary.errorMessage ?? null)
+      return messages().agentRun.runDidNotFinish(describeFailure(summary))
     case 'paused':
       return messages().agentRun.theRunIsWaitingForYou
     case 'aborted':

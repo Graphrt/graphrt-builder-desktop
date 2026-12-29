@@ -66,6 +66,8 @@ pub(super) struct FailureFacts {
     /// `run_failed.error_type` (or the node's), e.g. `timeout`, `http`, `model`.
     pub error_type: Option<String>,
     pub retry_count: u32,
+    /// The vendor shut the failing step's model down (`closed_model` of the failure, see `engine::driver`).
+    pub closed_model: Option<Json>,
     /// Final state per node id.
     pub node_states: HashMap<String, FailedRunStepState>,
     /// `(node id, title)` in the order steps started, for flows that no longer compile.
@@ -111,6 +113,9 @@ impl FailureFacts {
                     if facts.step_error.is_none() {
                         facts.step_error = text_field(event, "error").map(str::to_owned);
                     }
+                    if let Some(closed) = event.get("closed_model").filter(|value| value.is_object()) {
+                        facts.closed_model = Some(closed.clone());
+                    }
                     let run_error_type = text_field(event, "error_type").filter(|text| !text.is_empty());
                     if let Some(run_error_type) = run_error_type {
                         facts.error_type = Some(run_error_type.to_owned());
@@ -133,6 +138,8 @@ impl FailureFacts {
         self.failed_node_id = Some(node_id);
         self.step_error = text_field(event, "error").map(str::to_owned);
         self.error_type = text_field(event, "error_type").filter(|text| !text.is_empty()).map(str::to_owned);
+        // A loop's own failure after its inner step's keeps the closed model the driver gave both.
+        self.closed_model = event.get("closed_model").filter(|value| value.is_object()).cloned();
     }
 
     /// A run cut off mid-step (quit, crash) has no `node_failed`: blame the step that was running.
@@ -187,6 +194,23 @@ pub(super) fn explain_failure(texts: ProblemTexts, run: &Run, facts: &FailureFac
             explanation: texts.app_closed_detail(&step.to_lowercase(), nothing_after),
             fix_steps: vec![texts.retry_from_start()],
             fix_action: None,
+        };
+    }
+    // The app set this kind from its own list and the date: certain, unlike the guesses from the text below (a
+    // model name such as claude-3-haiku-20240307 holds a 403).
+    if let Some(closed) = facts.closed_model.as_ref().filter(|_| error_type == "model_closed") {
+        let text = |field: &str| closed.get(field).and_then(Json::as_str).unwrap_or_default().to_owned();
+        let (provider, model, closes, replacement) =
+            (text("provider"), text("model"), text("closes"), text("replacement"));
+        return FailureExplanation {
+            title: texts.closed_model_title(&provider, &model, &closes),
+            explanation: texts.closed_model_detail(&step.to_lowercase(), &model, &replacement, nothing_after),
+            fix_steps: vec![texts.closed_model_fix(&replacement, &text("workflow"), &text("helper")), retry_step],
+            fix_action: Some(ProblemAction::for_agent(
+                ProblemActionKind::OpenBuilder,
+                &texts.open_builder(),
+                &run.agent_id,
+            )),
         };
     }
     if is_missing_plugin_runtime(&lowered) {

@@ -35,7 +35,7 @@ async function openThinkingStep() {
   renderWelcomePage()
   clickButton(/Get started/)
   await screen.findByRole('heading', { name: 'How should your agents think?' })
-  await screen.findByText('Found your Claude account and your Google (Gemini) account')
+  await screen.findByText('Found your Claude account and Gemini CLI (it needs a Gemini Code Assist licence, or a paid Gemini API or Vertex AI key)')
 }
 
 function pickApproach(name: string) {
@@ -101,16 +101,18 @@ describe('WelcomePage wizard', () => {
     const openPageSpy = vi.spyOn(sampleCredentialsBackend, 'openModelInstallPage').mockResolvedValue(undefined)
     await openThinkingStep()
     clickButton(/Next/)
-    fireEvent.click(screen.getByRole('radio', { name: 'Your Google (Gemini) account' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Gemini CLI (it needs a Gemini Code Assist licence, or a paid Gemini API or Vertex AI key)' }))
     const neutralLine = screen.getByText(/graphrt confirms the sign-in when your first agent runs/)
     expect(neutralLine).toBeInTheDocument()
     expect(neutralLine.querySelector('[aria-hidden="true"]')).not.toBeInTheDocument()
-    expect(screen.getByText(/Usage counts against your Google \(Gemini\) plan and its limits/)).toBeInTheDocument()
+    expect(screen.getByText(/Usage counts against that licence or key and its limits/)).toBeInTheDocument()
     const codexLink = screen.getByRole('link', { name: 'How to install Codex' })
     expect(codexLink).toHaveAttribute('href', 'https://developers.openai.com/codex/cli')
     fireEvent.click(codexLink)
     expect(openPageSpy).toHaveBeenCalledWith('codex-cli')
     goFromConnectToDone()
+    // The last step names Gemini CLI once.
+    expect(screen.queryByText(/through Gemini CLI/)).not.toBeInTheDocument()
     clickButton('Build my first agent')
     expect(await screen.findByText('New agent screen')).toBeInTheDocument()
     expect(setLocalCliEnabledSpy).toHaveBeenCalledWith('gemini-cli', true)

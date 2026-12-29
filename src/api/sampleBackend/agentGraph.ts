@@ -18,7 +18,7 @@ import type {
 import { BackendError } from '../client'
 import type { FlowInput, FlowStep } from '../types'
 import { bodyMarkerKinds, deriveNodePorts, isEdgeUnused, nodeKindTitle, pluginOfKind, SOURCE_HANDLE } from '@/lib/agentGraphRules'
-import { appendStoredBuilderMessages, readStoredAgent, saveNewVersion, summarizeStoredVersion } from './sampleAgentStore'
+import { appendStoredBuilderMessages, readStoredAgent, readVersionModels, saveNewVersion, summarizeStoredVersion } from './sampleAgentStore'
 import { respondWith } from './sampleResponse'
 import { sampleNodeKinds } from './sampleNodeKinds'
 
@@ -89,9 +89,12 @@ function startConfig(inputs: FlowInput[]): NodeConfig {
   return { variables: inputs.map((input) => ({ variable: input.name, label: input.label, required: input.required, type: input.inputType ?? 'text-input' })) }
 }
 
-function stepNode(agentId: string, flowStep: FlowStep, parent: string | null): GraphNode {
+function stepNode(agentId: string, flowStep: FlowStep, parent: string | null, models: Record<string, string>): GraphNode {
   const details = agentId === 'maps-leads' ? mapsLeadsDetails[flowStep.id] : undefined
-  return buildNode({ id: flowStep.id, kind: details?.kind ?? flowStep.nodeType, title: flowStep.title, detail: flowStep.detail, parent, config: details?.config, needsApproval: flowStep.needsApproval })
+  // The model the version names (a switch changes it), as its document says.
+  const model = models[flowStep.id]
+  const config = details && model && details.config.model ? { ...details.config, model: { ...(details.config.model as object), name: model } } : details?.config
+  return buildNode({ id: flowStep.id, kind: details?.kind ?? flowStep.nodeType, title: flowStep.title, detail: flowStep.detail, parent, config, needsApproval: flowStep.needsApproval })
 }
 
 /** The first exit of a node: where its "next step" arrow leaves from. */
@@ -107,7 +110,7 @@ function chainEdges(chain: GraphNode[]): GraphEdge[] {
 }
 
 /** Nodes and edges for a step list: root steps in a chain, `depth > 0` steps in the body of the "For each" before them. */
-function deriveGraphParts(agentId: string, steps: FlowStep[], inputs: FlowInput[]): Pick<AgentGraph, 'nodes' | 'edges'> {
+function deriveGraphParts(agentId: string, steps: FlowStep[], inputs: FlowInput[], models: Record<string, string> = {}): Pick<AgentGraph, 'nodes' | 'edges'> {
   const firstIsStart = steps[0]?.nodeType === 'start'
   const startNode = firstIsStart
     ? buildNode({ id: steps[0].id, kind: 'start', title: steps[0].title, parent: null, config: startConfig(inputs) })
@@ -118,7 +121,7 @@ function deriveGraphParts(agentId: string, steps: FlowStep[], inputs: FlowInput[
   let currentContainer: GraphNode | null = null
   for (const flowStep of firstIsStart ? steps.slice(1) : steps) {
     const parent = flowStep.depth > 0 && currentContainer ? currentContainer.id : null
-    const node = stepNode(agentId, flowStep, parent)
+    const node = stepNode(agentId, flowStep, parent, models)
     nodes.push(node)
     if (parent) {
       bodies.get(parent)?.push(node)
@@ -177,7 +180,7 @@ function readGraph(agentId: string, requestedVersion?: number): AgentGraph {
   const stored = storedGraphs.get(graphKey(agentId, version))
   if (stored) return { ...cloneGraph(stored), latestVersion: agent.currentVersion }
   const summary = summarizeStoredVersion(agentId, version)
-  const parts = deriveGraphParts(agentId, summary.steps, summary.inputs)
+  const parts = deriveGraphParts(agentId, summary.steps, summary.inputs, readVersionModels(agentId, version))
   const graph: AgentGraph = { agentId, version, latestVersion: agent.currentVersion, name: agent.name, ...parts, inputs: summary.inputs, env: [], problems: sampleProblems(parts.nodes, parts.edges) }
   storedGraphs.set(graphKey(agentId, version), cloneGraph(graph))
   return graph

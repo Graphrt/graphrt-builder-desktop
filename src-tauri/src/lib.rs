@@ -70,6 +70,8 @@ pub mod mcp;
 pub mod memory;
 pub mod model_catalog;
 pub mod model_fallbacks;
+pub mod model_lifecycle;
+pub mod model_rules;
 pub mod node_runtime;
 pub mod notifications;
 pub mod ollama_check;
@@ -148,6 +150,7 @@ macro_rules! for_each_command {
             commands::credentials::list_provider_statuses,
             commands::credentials::check_ollama,
             commands::credentials::get_default_model,
+            commands::credentials::get_default_model_closing,
             commands::credentials::set_default_model,
             commands::credentials::set_ollama_base_url,
             commands::credentials::list_available_models,
@@ -211,6 +214,8 @@ macro_rules! for_each_command {
             commands::cost::get_savings_plan,
             commands::cost::try_cheaper_models,
             commands::cost::apply_model_changes,
+            commands::cost::list_closing_models,
+            commands::cost::replace_closing_models,
             commands::recordings::get_run_recording,
             commands::recordings::list_recorded_runs,
             commands::recordings::replay_run,

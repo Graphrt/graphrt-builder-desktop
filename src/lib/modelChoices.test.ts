@@ -13,7 +13,7 @@ describe('buildModelOptionGroups', () => {
   it('falls back to recommended models while the lists load, default provider first', () => {
     const groups = buildModelOptionGroups({ provider: 'deepseek', name: 'deepseek-chat' }, statuses, null)
     expect(groups.map((group) => group.provider)).toEqual(['deepseek', 'openai'])
-    expect(groups[1].choices).toEqual([{ provider: 'openai', name: 'gpt-4o-mini' }])
+    expect(groups[1].choices).toEqual([{ provider: 'openai', name: 'gpt-5.4-mini' }])
     expect(groups.every((group) => group.note === null)).toBe(true)
   })
 
@@ -30,7 +30,7 @@ describe('buildModelOptionGroups', () => {
   it('explains a provider whose list failed and offers its recommended model', () => {
     const catalog: ProviderModels[] = [{ provider: 'openai', models: [], error: 'the key was rejected by the provider' }]
     const groups = buildModelOptionGroups({ provider: 'openai', name: 'gpt-4o-mini' }, statuses, catalog)
-    expect(groups[0]).toMatchObject({ choices: [{ provider: 'openai', name: 'gpt-4o-mini' }], note: 'showing the recommended model: the key was rejected by the provider' })
+    expect(groups[0]).toMatchObject({ choices: [{ provider: 'openai', name: 'gpt-4o-mini' }, { provider: 'openai', name: 'gpt-5.4-mini' }], note: 'showing the recommended model: the key was rejected by the provider' })
   })
 
   it('shows Ollama only when it answered or is the default', () => {

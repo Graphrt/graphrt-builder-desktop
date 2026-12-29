@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import { resetSampleAgents, sampleAgentsBackend } from '@/api/sampleBackend/agents'
@@ -559,5 +559,34 @@ describe('BuilderPage', () => {
       expect(await screen.findByText(/The test could not run: /)).toBeInTheDocument()
       expect(screen.getByRole('heading', { name: 'Maps leads to WhatsApp' })).toBeInTheDocument()
     })
+  })
+})
+
+describe('BuilderPage on a model that is being shut down', () => {
+  beforeEach(() => {
+    resetSampleAgents()
+    resetSampleBuilder()
+    resetSampleCredentials()
+  })
+  afterEach(() => localStorage.removeItem('graphrt.sample.today'))
+
+  it('shows the agent note on Steps and the default model note in the chat', async () => {
+    localStorage.setItem('graphrt.sample.today', '2027-01-13')
+    renderBuilderPage()
+    expect(await screen.findByText('A model this agent uses is being shut down')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Switch to the suggested models' })).toBeInTheDocument()
+    expect(screen.getByText('OpenAI shuts down gpt-4o-mini on 14 January 2027')).toBeInTheDocument()
+  })
+
+  it('offers no Undo of a chat change once the switch saved a newer version, so the old model never comes back unseen', async () => {
+    localStorage.setItem('graphrt.sample.today', '2027-01-13')
+    renderBuilderPage()
+    await screen.findByText('Write a short message')
+    await sendChange('Skip places with fewer than 50 reviews')
+    expect(await screen.findByRole('button', { name: 'Undo' })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to the suggested models' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch to the suggested models' }))
+    expect(await screen.findByText('Switched. The old version is in the version history.')).toBeInTheDocument()
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument())
   })
 })

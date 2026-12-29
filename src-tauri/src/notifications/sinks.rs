@@ -64,6 +64,15 @@ impl RunNotifyingSink {
             .unwrap_or_else(|_| strings.unknown_agent().into());
         // A scheduled run that succeeded with items that failed says so (its status is `succeeded` and says nothing).
         let partial = if payload.status == RunStatus::Succeeded { self.partial_of(&run.id) } else { Vec::new() };
+        let mut run = run;
+        // The stored sentence of a closed model is English: the failed run page's title and first step are in the
+        // person's language.
+        if run.error_type.as_deref() == Some(crate::agent_graph::closing_models::CLOSED_MODEL_ERROR_TYPE) {
+            if let Ok(report) = crate::problems::failed_run_report(&self.db, &run.id) {
+                let next = report.fix_steps.first().map(|step| format!(" {step}.")).unwrap_or_default();
+                run.error_message = Some(format!("{}.{next}", report.title));
+            }
+        }
         Some(describe_run(strings, &agent_name, &run, payload.status, &partial))
     }
 }

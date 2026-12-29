@@ -119,7 +119,7 @@ pub fn ground_replies(workflow: &mut Workflow, namespace: &str) -> Vec<String> {
                 "facts": facts,
                 "customer": customer,
                 "fallback": format!("{{{{#{namespace}.{UNKNOWN_REPLY_NAME}#}}}}"),
-                "confirm": confirm_mode(node.config.get("model")),
+                "confirm": confirm_mode(node.config.get("model"), namespace == super::overlay::ENV_NAMESPACE),
             }),
         );
         grounded.push(node.id.clone());
@@ -137,7 +137,12 @@ pub fn ground_replies(workflow: &mut Workflow, namespace: &str) -> Vec<String> {
 /// Only for cloud models, not for a model on this computer: measured with llama3.2 on a CPU, the call took 3 to 20
 /// seconds and named facts for made-up sentences ("eco-friendly detergent"), while gpt-4o-mini
 /// took under a second and named the right fact or none.
-fn confirm_mode(model: Option<&Json>) -> &'static str {
+///
+/// Online (`online`) also not for a model that refuses the temperature 0 graphrt sends with that call: on this
+/// computer each request is fitted to its model (`model_rules::RuleFittedModel`), online nothing fits it, and the
+/// refused call would leave out every doubted sentence. This goes once graphrt's reply check sends only what the
+/// model takes.
+fn confirm_mode(model: Option<&Json>, online: bool) -> &'static str {
     #[cfg(test)]
     if let Ok(mode) = std::env::var("GRAPHRT_EVAL_CONFIRM") {
         return if mode == "off" { "off" } else { "model" };
@@ -153,11 +158,42 @@ fn confirm_mode(model: Option<&Json>) -> &'static str {
         ModelProvider::AzureOpenai,
         ModelProvider::Bedrock,
     ];
-    if cloud.iter().any(|cloud| cloud.registry_name() == provider) {
-        "model"
-    } else {
+    if !cloud.iter().any(|cloud| cloud.registry_name() == provider) || (online && refuses_temperature(model)) {
         "off"
+    } else {
+        "model"
     }
+}
+
+/// The step's model refuses a temperature with the settings the step sends (`model_rules`).
+fn refuses_temperature(model: Option<&Json>) -> bool {
+    let text = |value: Option<&Json>| value.and_then(Json::as_str).map(str::to_owned);
+    let (Some(provider), Some(name)) =
+        (text(model.and_then(|model| model.get("provider"))), text(model.and_then(|model| model.get("name"))))
+    else {
+        return false;
+    };
+    let Some(rule) = crate::model_lifecycle::rule_for(&provider, &name) else { return false };
+    use crate::model_rules::{EffortKey, Fix, Settings};
+    let params = model.and_then(|model| model.get("completion_params"));
+    let own = |key: &str| params.and_then(|params| params.get(key));
+    // The check asks with the step's settings as the online copy fits them (a temperature there asks for none).
+    let mut reasoning_effort = text(own("reasoning_effort"));
+    let fitted = Settings {
+        temperature: own("temperature").is_some(),
+        reasoning_effort: reasoning_effort.clone(),
+        effort: text(own("effort")),
+        ..Settings::default()
+    };
+    for fix in crate::model_rules::decide(rule, &fitted) {
+        if let Fix::SetEffort { key: EffortKey::ReasoningEffort, to, .. } = fix {
+            reasoning_effort = Some(to);
+        }
+    }
+    let settings = Settings { temperature: true, reasoning_effort, effort: text(own("effort")), ..Settings::default() };
+    // Any change means the call as graphrt sends it is refused: the temperature itself, or the reasoning the
+    // model does by default.
+    !crate::model_rules::decide(rule, &settings).is_empty()
 }
 
 /// Whether the outputs of `step` are something a lookup found (see the module docs).
@@ -425,6 +461,27 @@ graph:
         assert!(!grounding["facts"].as_array().unwrap().contains(&json!(["sys", "chatbot_passages"])));
         assert_eq!(grounding["fallback"], "{{#env.chatbot_unknown_reply#}}");
         assert_eq!(grounding["confirm"], "off");
+    }
+
+    /// graphrt's reply check asks the step's model with temperature 0. Online nothing fits that request, so a model
+    /// that refuses it is never asked there: the online copy sends no such second request.
+    #[test]
+    fn online_a_model_that_refuses_a_temperature_confirms_nothing() {
+        for (model, online) in [
+            ("provider: anthropic, name: claude-opus-5-5 }", "off"),
+            ("provider: openai, name: gpt-6-luna }", "off"),
+            // With a temperature the online copy asks gpt-6-luna for no reasoning: the check's call goes too.
+            ("provider: openai, name: gpt-6-luna, completion_params: { temperature: 0.3 } }", "model"),
+            ("provider: openai, name: gpt-5.4-mini }", "model"),
+        ] {
+            let flow = FLOW
+                .replace("provider: openai, name: gpt-4o-mini }\n      context", &format!("{model}\n      context"));
+            let (_, document) = grounded(&flow, "env");
+            assert_eq!(step(&document, "write_reply")["grounding"]["confirm"], online, "{model}");
+            // On this computer each request is fitted to its model: the check asks it.
+            let (_, document) = grounded(&flow, "sys");
+            assert_eq!(step(&document, "write_reply")["grounding"]["confirm"], "model", "{model}");
+        }
     }
 
     #[test]

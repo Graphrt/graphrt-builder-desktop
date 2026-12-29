@@ -117,8 +117,12 @@ pub(super) fn build_engine_recorded(
     let http_client = graphrt_http::HttpClient::new(egress_policy(&graph, trusted_hosts))
         .map_err(|error| AppError::Internal(format!("could not set up the HTTP client: {error}")))?;
     let mut models = model_source.build_registry(credentials, db)?;
-    // List prices of the common models, for an agent's spending limit in money.
+    // List prices of the common models, and of each name the workflow and its helpers use exactly (a dated name
+    // too), for an agent's spending limit in money.
     super::prices::add_list_prices(&mut models);
+    let flows = flows_with_helpers(db, flow_yaml);
+    let flows: Vec<&str> = flows.iter().map(String::as_str).collect();
+    super::prices::add_prices_of_flows(&mut models, &flows, crate::model_lifecycle::today());
     let (models, tools) = match recording {
         Some(plan) => {
             let tools = crate::recordings::instrument::instrument_services(&mut models, &tools, plan);
@@ -167,6 +171,25 @@ pub(super) fn build_engine_recorded(
         None => run_limits(db),
     };
     Ok(Engine::new(Arc::new(graph)).with_services(services).with_limits(limits))
+}
+
+/// `flow_yaml` and the workflows of the helper agents it may ask, theirs too, each once.
+fn flows_with_helpers(db: &Database, flow_yaml: &str) -> Vec<String> {
+    let mut flows = vec![flow_yaml.to_owned()];
+    let mut seen: Vec<String> = Vec::new();
+    let mut next = 0;
+    while next < flows.len() {
+        for id in crate::agent_graph::abilities::listed_helpers(&flows[next]).unwrap_or_default() {
+            if !seen.contains(&id) {
+                if let Ok(helper) = db.get_agent(&id) {
+                    flows.push(helper.flow_yaml);
+                }
+                seen.push(id);
+            }
+        }
+        next += 1;
+    }
+    flows
 }
 
 /// `InvalidInput` naming the first lookup that only runs without asking once its

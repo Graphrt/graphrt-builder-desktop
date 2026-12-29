@@ -85,7 +85,8 @@ pub struct DefaultDraftModel {
 
 impl DraftModelSource for DefaultDraftModel {
     fn text_model(&self) -> AppResult<Arc<dyn graphrt_core::text_model::TextModel>> {
-        let choice = crate::credentials::default_model(&self.credentials, &self.db)?;
+        let choice =
+            crate::credentials::working_default_model(&self.credentials, &self.db, crate::model_lifecycle::today())?;
         let registry = crate::credentials::build_model_registry(&self.credentials, &self.db)?;
         let model = registry
             .get(choice.provider.registry_name())

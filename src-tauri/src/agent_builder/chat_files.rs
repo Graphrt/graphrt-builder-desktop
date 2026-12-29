@@ -163,8 +163,13 @@ pub fn model_sees_pictures(choice: &ModelChoice) -> bool {
         ModelProvider::Anthropic | ModelProvider::Bedrock => name.contains("claude"),
         ModelProvider::Gemini => name.starts_with("gemini"),
         ModelProvider::Openai | ModelProvider::AzureOpenai | ModelProvider::Graphrt => {
-            const SEEING: &[&str] = &["gpt-4o", "gpt-4.1", "gpt-4-turbo", "gpt-5", "chatgpt-4o", "o1", "o3", "o4"];
-            SEEING.iter().any(|prefix| name.starts_with(prefix) || name.contains(&format!("/{prefix}")))
+            // The families OpenAI lists with image input (developers.openai.com/api/docs/models, read 2026-12-29).
+            // o1, o3, o4-mini, gpt-4-turbo and chatgpt-4o-latest are shut down; Azure keeps them by its own dates.
+            const SEEING: &[&str] = &["gpt-4o", "gpt-4.1", "gpt-5", "gpt-6"];
+            const AZURE_ONLY: &[&str] = &["gpt-4-turbo", "o1", "o3", "o4"];
+            let azure = choice.provider == ModelProvider::AzureOpenai;
+            let families = SEEING.iter().chain(AZURE_ONLY.iter().filter(|_| azure));
+            families.into_iter().any(|prefix| name.starts_with(prefix) || name.contains(&format!("/{prefix}")))
         }
         _ => false,
     }

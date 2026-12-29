@@ -176,6 +176,8 @@ export const settings = defineMessages(
     aiProvider: 'AI provider',
     usageNoteOpenCode: 'the AI provider accounts OpenCode is signed in to',
     usageNotePlan: (plan: string) => `your ${plan} plan`,
+    usageNoteGeminiCli:
+      'Experimental · uses Gemini CLI on this computer. Since 18 June 2026 Google lets Gemini CLI work only with a Gemini Code Assist Standard or Enterprise licence, or with a paid Gemini API or Vertex AI key. A free Google account, Google AI Pro and Google AI Ultra no longer work with it. Usage counts against that licence or key and its limits. For apps you share with others, use an API key.',
     usageNote: (tool: string, plan: string) =>
       `Experimental · uses your ${tool} sign-in on this computer. Usage counts against ${plan} and its limits. For apps you share with others, use an API key.`,
     // en:end
@@ -350,6 +352,8 @@ export const settings = defineMessages(
     aiProvider: 'penyedia AI',
     usageNoteOpenCode: 'akun penyedia AI yang dipakai login di OpenCode',
     usageNotePlan: (plan) => `paket ${plan} kamu`,
+    usageNoteGeminiCli:
+      'Eksperimental · memakai Gemini CLI di komputer ini. Sejak 18 Juni 2026 Google hanya mengizinkan Gemini CLI dipakai dengan lisensi Gemini Code Assist Standard atau Enterprise, atau dengan key Gemini API atau Vertex AI yang berbayar. Akun Google gratis, Google AI Pro, dan Google AI Ultra tidak bisa dipakai lagi. Pemakaian dihitung dari lisensi atau key tersebut beserta batasnya. Untuk aplikasi yang dipakai bersama orang lain, pakai API key.',
     usageNote: (tool, plan) =>
       `Eksperimental · memakai login ${tool} kamu di komputer ini. Pemakaian dihitung dari ${plan} beserta batasnya. Untuk aplikasi yang dipakai bersama orang lain, pakai API key.`,
     // id:end

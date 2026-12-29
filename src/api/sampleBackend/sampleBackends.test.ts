@@ -221,7 +221,7 @@ describe('sample credentials backend', () => {
     expect(await sampleCredentialsBackend.checkLocalCli('claude-code-cli')).toEqual({ ok: true, message: 'Claude Code answered in 2.1 s' })
 
     await sampleCredentialsBackend.setLocalCliEnabled('claude-code-cli', false)
-    expect(await sampleCredentialsBackend.getDefaultModel()).toEqual({ provider: 'openai', name: 'gpt-4o-mini' })
+    expect(await sampleCredentialsBackend.getDefaultModel()).toEqual({ provider: 'openai', name: 'gpt-5.4-mini' })
     expect((await sampleCredentialsBackend.checkLocalCli('claude-code-cli')).ok).toBe(false)
   })
 

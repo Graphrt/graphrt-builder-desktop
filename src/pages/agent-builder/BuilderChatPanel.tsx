@@ -20,6 +20,7 @@ import { SavedChatMessages } from './SavedChatMessages'
 import type { ChatExchange, LatestRevision, SentFiles } from './useAgentRevisions'
 import type { PluginSetupAnchor } from './usePluginSetupPlacement'
 import { messages } from '@/i18n'
+import { DefaultModelClosingNotice } from '@/components/models/ClosingModelNotices'
 
 const outlineButtonClassNames =
   'h-8 cursor-pointer rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-medium text-ink hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50'
@@ -207,7 +208,8 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, can
   }
 
   return (
-    <form onSubmit={handleSubmit} className="px-6 pt-4 pb-6">
+    <form onSubmit={handleSubmit} className="flex flex-col gap-3 px-6 pt-4 pb-6">
+      <DefaultModelClosingNotice place="builder" />
       <label htmlFor="prompt" className="sr-only">
         {messages().builder.describeAChange}
       </label>
@@ -372,7 +374,9 @@ export function BuilderChatPanel(props: BuilderChatPanelProps) {
               </>
             )}
             {exchanges.map((exchange) => {
-              const undoableRevision = latestRevision?.exchangeId === exchange.id ? latestRevision : null
+              // Undo only while the agent is still on what this change (or its last Undo) left: else it would silently
+              // take back a later save, such as the switch off a closing model.
+              const undoableRevision = latestRevision?.exchangeId === exchange.id && latestRevision.currentVersion === agent?.currentVersion ? latestRevision : null
               if (exchange.source === 'nodes') {
                 return (
                   <NodesEditNotice

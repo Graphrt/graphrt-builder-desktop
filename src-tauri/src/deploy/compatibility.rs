@@ -84,6 +84,9 @@ pub struct CompatibilityFacts {
     /// Backup models (`provider/model`) of the agent and its helpers that the online copy
     /// leaves out ([`fallback_runs_online`]).
     pub fallbacks_left_here: Vec<String>,
+    /// Settings of the agent's and its helpers' steps that the online copy sends fitted to their models, or that a
+    /// model refuses and could not be fitted ([`describe_fit_change`], one line each).
+    pub settings_fitted_online: Vec<String>,
     /// Graphrt Credit can go online: the tools build the `graphrt` provider (`OnlineSupport::graphrt_credit`) and
     /// this host can give it (a Graphrt Studio team with its router token and the member who publishes).
     pub graphrt_credit_online: bool,
@@ -413,6 +416,7 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     items.extend(bedrock_item(facts));
     items.extend(azure_openai_embeddings_item(facts));
     items.extend(fallbacks_item(facts));
+    items.extend(settings_item(facts));
     items.extend(graphrt_credit_item(facts));
     items.extend(ability_items(facts));
     if let (true, Some(problem)) = (facts.abilities.helpers, &facts.helpers_problem) {
@@ -572,6 +576,69 @@ fn fallbacks_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
         level: CompatibilityLevel::Info,
         title: "Some backup models stay on this computer".into(),
         detail,
+        fix: None,
+        fix_label: None,
+    })
+}
+
+/// One line about a setting the online copy fits to its model, or one a model online refuses
+/// ([`crate::agent_graph::model_fit`]). `helper`: the name of the helper agent whose step it is.
+pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::model_fit::FitChange) -> String {
+    use crate::agent_graph::closing_models::ModelPlace;
+    use crate::model_rules::Fix;
+    let step = change.step_title.as_deref().unwrap_or(&change.step_id);
+    let step = match helper {
+        Some(helper) => format!("{helper}, {step}"),
+        None => step.to_owned(),
+    };
+    let model = &change.model;
+    // A backup is never changed: say what it does not take, not what is done.
+    if change.place == ModelPlace::Backup {
+        let refused = match &change.fix {
+            Fix::RemoveSampling { setting } => setting.clone(),
+            Fix::RemoveThinkingBudget => "a fixed thinking budget".to_owned(),
+            Fix::RemoveThinkingOff => "thinking turned off".to_owned(),
+            Fix::NoForcedTool => "a forced tool call".to_owned(),
+            Fix::SetEffort { .. } | Fix::RemoveEffort { .. } => "the step's reasoning level".to_owned(),
+            Fix::EndsWithAssistant => "a prompt that ends with an Assistant message".to_owned(),
+            Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
+        };
+        return format!("{step}: the backup model {model} does not take {refused}, so online it may refuse the call.");
+    }
+    let what = match &change.fix {
+        Fix::RemoveSampling { setting } => format!("{setting} is left out"),
+        Fix::RemoveThinkingBudget => "the thinking budget is left out".to_owned(),
+        Fix::RemoveThinkingOff => "\"thinking off\" is left out".to_owned(),
+        Fix::NoForcedTool => "the answer is read from text, not from a forced tool call".to_owned(),
+        Fix::SetEffort { to, .. } => format!("the reasoning level is set to {to}"),
+        Fix::RemoveEffort { from, .. } => format!("the reasoning level {from} is left out"),
+        Fix::EndsWithAssistant => {
+            return format!(
+                "{step}: {model} refuses a prompt that ends with an Assistant message, so this step fails online. \
+                 End the prompt with a User message."
+            )
+        }
+        Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
+    };
+    match change.place {
+        ModelPlace::Memory => format!("{step}, memory model {model}: {what}."),
+        ModelPlace::Summary => format!("{step}, summary model {model}: {what}."),
+        ModelPlace::Step | ModelPlace::Backup => format!("{step} ({model}): {what}."),
+    }
+}
+
+/// The settings the online copy fits to its models, and those a model online refuses that nothing could fit.
+fn settings_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
+    let lines: Vec<&str> =
+        facts.settings_fitted_online.iter().map(String::as_str).filter(|line| !line.is_empty()).collect();
+    if lines.is_empty() {
+        return None;
+    }
+    Some(CompatibilityItem {
+        id: "model:settings".into(),
+        level: CompatibilityLevel::Info,
+        title: "Some step settings go online changed, or a model there may refuse them".into(),
+        detail: lines.join(" "),
         fix: None,
         fix_label: None,
     })

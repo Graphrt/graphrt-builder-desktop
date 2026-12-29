@@ -1,4 +1,5 @@
 import type { RunEventRecord } from '@/api/types'
+import type { ClosedModelFailure } from '@/lib/errorHelp'
 import { readAbilityNotes, type AbilityNote } from './runAbilityEvents'
 import type { TestRunStepState } from '@/pages/agent-run/testRunTypes'
 import { describeChosenAction } from './approvalAnswers'
@@ -47,6 +48,8 @@ export interface RunStepView {
   errorMessage: string | null
   /** The failure's error kind (`setup_required`, `invalid_input`…), explained under the error. */
   errorType: string | null
+  /** The vendor shut the step's model down: which model and what to switch to. */
+  closedModel?: ClosedModelFailure | null
   /** The button an answered question was answered with, in its own words ("Buat invoice"); null otherwise. */
   chosenAction: string | null
   usage: StepTokenUsage | null
@@ -201,6 +204,7 @@ function buildEmptyView(step: RunStepTemplate, nodeType: string | null): RunStep
     inputs: undefined,
     errorMessage: null,
     errorType: null,
+    closedModel: null,
     chosenAction: null,
     usage: null,
     detail: null,
@@ -228,6 +232,7 @@ function applyExecution(view: RunStepView, execution: NodeExecution): RunStepVie
     inputs: execution.inputs,
     errorMessage: execution.errorMessage,
     errorType: execution.errorType,
+    closedModel: execution.closedModel,
     chosenAction: execution.chosenActionId === null ? null : describeChosenAction(execution.chosenActionId, execution.pauseActionTitles ?? undefined),
     usage: execution.usage,
     detail: execution.detail,

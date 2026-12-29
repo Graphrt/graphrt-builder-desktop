@@ -1,6 +1,7 @@
 /** Static option lists and labels for screen 22 · Settings. */
 
 import type { LocalCliProvider, ModelChoice, ModelProvider } from '@/api/types'
+import modelLifecycle from '@/lib/modelLifecycle.json'
 import { getHost, hostCan, type HostCapability } from '@/host'
 import { messages } from '@/i18n'
 
@@ -152,6 +153,8 @@ export function isLocalCliProvider(provider: string): provider is LocalCliProvid
  */
 export function describeLocalCliUsageNote(provider: LocalCliProvider): string {
   const t = messages().settings
+  // Google ended Gemini CLI for free, AI Pro and Ultra accounts on 18 June 2026: it says which ones still work.
+  if (provider === 'gemini-cli') return t.usageNoteGeminiCli
   const shortName = localCliShortNames[provider]
   const planText = provider === 'opencode-cli' ? t.usageNoteOpenCode : t.usageNotePlan(localCliPlanNames[provider])
   return t.usageNote(shortName, planText)
@@ -164,15 +167,13 @@ export const graphrtAutoModelName = 'graphrt-auto'
 export const graphrtAutoModelLabel = 'Graphrt Router Model'
 
 /**
- * The small model the backend recommends per key-based provider (`RECOMMENDED_MODELS` in
- * `src-tauri/src/credentials.rs`). Ollama has none: its models depend on what is pulled locally.
+ * The small model the backend recommends per key-based provider: `recommended` of `src/lib/modelLifecycle.json`,
+ * the one file both the backend (`credentials::recommended_keyed_model`) and the screens read. Ollama has none: its
+ * models depend on what is pulled locally.
  */
 export const recommendedModels: ModelChoice[] = [
   { provider: 'graphrt', name: graphrtAutoModelName },
-  { provider: 'openai', name: 'gpt-4o-mini' },
-  { provider: 'anthropic', name: 'claude-haiku-5-5' },
-  { provider: 'gemini', name: 'gemini-3.8-flash' },
-  { provider: 'deepseek', name: 'deepseek-chat' },
+  ...(['openai', 'anthropic', 'gemini', 'deepseek'] as const).map((provider) => ({ provider, name: modelLifecycle.recommended[provider] })),
 ]
 
 /** Run history retention choices: days, or null for forever. */

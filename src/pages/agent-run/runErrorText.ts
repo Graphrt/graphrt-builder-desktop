@@ -1,6 +1,6 @@
 import { getLocale, messages } from '@/i18n'
 import { localizedRecord } from '@/i18n/localized'
-import { explainErrorKind, type ErrorHelp } from '@/lib/errorHelp'
+import { explainClosedModel, explainErrorKind, type ClosedModelFailure, type ErrorHelp } from '@/lib/errorHelp'
 /**
  * Turns graphrt / HTTP client error text into a plain sentence for the run screens. The raw text
  * stays available (shown under "Technical details").
@@ -72,18 +72,21 @@ function capitalize(text: string): string {
  * @param rawError - The error text from `node_failed` / `run_failed` (string)
  * @param stepDetail - The failing step's flow-summary detail, used to name the host (string | null)
  * @param errorType - The event's `error_type` (the plugin's or graphrt's error kind), if known (string | null)
+ * @param closedModel - The event's `closed_model`: the step's model was shut down by its vendor (ClosedModelFailure | null)
  * @returns The sentence, the raw text, the iteration item it came from and the kind's explanation (HumanizedRunError)
  *
  * @example
  * humanizeRunError('connection: iteration item 0 failed: error sending request: dns error: failed to lookup address information', 'POST promo.example.com')
  * // { summary: "Could not reach promo.example.com: that address doesn't exist", itemIndex: 0, raw: … }
  */
-export function humanizeRunError(rawError: string, stepDetail: string | null = null, errorType: string | null = null): HumanizedRunError {
+export function humanizeRunError(rawError: string, stepDetail: string | null = null, errorType: string | null = null, closedModel: ClosedModelFailure | null = null): HumanizedRunError {
   const itemMatch = itemPrefixPattern.exec(rawError) ?? loopPrefixPattern.exec(rawError)
   const itemIndex = itemMatch ? Number(itemMatch[1]) : null
   const message = rawError.replace(itemPrefixPattern, '').replace(loopPrefixPattern, '').replace(typePrefixPattern, '').trim()
   const host = extractErrorHost(rawError, stepDetail)
-  const help = explainErrorKind(errorType)
+  const help = closedModel ? explainClosedModel(closedModel) : explainErrorKind(errorType)
+  // Which model was shut down, since when and what to switch to, in the app's language.
+  if (closedModel && help) return { summary: help.headline, raw: rawError, itemIndex, help }
   // A known network or HTTP problem names the host, so it beats the kind's general sentence.
   // The raw text is English (graphrt and plugins write it), so outside English it is not the headline:
   // a plain sentence in the app's language says it, and the raw text stays in `raw` for the details.
