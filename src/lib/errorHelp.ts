@@ -146,7 +146,7 @@ export function isPluginRemedy(remedy: ErrorRemedy): boolean {
 const networkFailurePattern = /download failed|dns error|failed to lookup address|connection refused|error sending request|timed out|network is unreachable|connection reset/i
 
 /** Backend codes that already arrive in plain, translated words (see `api/client.ts`). */
-const alreadyPlainCodes: readonly string[] = ['credential_store_unavailable', 'draft_not_valid', 'needs_newer_app', 'missing_plugins', 'version_conflict', 'builder_busy', 'invalid_graph', 'stopped']
+const alreadyPlainCodes: readonly string[] = ['credential_store_unavailable', 'draft_not_valid', 'needs_newer_app', 'missing_plugins', 'plugin_steps_gone', 'version_conflict', 'builder_busy', 'invalid_graph', 'stopped']
 
 /** The error kind a backend error stands for: its code, a plugin step's own kind, or none. */
 function backendErrorKind(error: BackendError): string | null {

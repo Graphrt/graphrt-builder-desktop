@@ -4,7 +4,8 @@
 use super::*;
 use crate::desktop::app_settings::AppSettings;
 use crate::plugins::auto_update::{
-    plan_updates, record_auto_updates, AutoUpdateOutcome, PluginVersionChange, HISTORY_LIMIT, RETRY_INTERVAL,
+    first_time_stale, has_active_runs_at, pause_holds_updates, plan_updates, record_auto_updates, AutoUpdateOutcome,
+    PluginVersionChange, HISTORY_LIMIT, RETRY_INTERVAL, STALE_PAUSE,
 };
 use crate::storage::models::{NewAgent, RunTrigger};
 
@@ -61,6 +62,14 @@ impl Fixture {
             })
             .unwrap();
         self.db.insert_run(&agent.id, 1, RunTrigger::Manual).unwrap().id
+    }
+
+    /// A run paused at `paused_at` (its `run_paused` event says when).
+    fn pause_a_run_at(&self, paused_at: &str) -> String {
+        let run_id = self.start_a_run();
+        self.db.append_run_event_at(&run_id, &serde_json::json!({"type": "run_paused"}), paused_at).unwrap();
+        self.db.mark_run_paused(&run_id, "{}", &serde_json::json!([])).unwrap();
+        run_id
     }
 
     fn progress_event_count(&self) -> usize {
@@ -316,4 +325,90 @@ async fn an_update_says_what_it_adds_and_is_refused_when_less_is_approved() {
         "{without_approval}"
     );
     assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");
+}
+
+fn at(text: &str) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339(text).unwrap().with_timezone(&chrono::Utc)
+}
+
+/// A paused run holds updates for [`STALE_PAUSE`] (7 days) after it paused, not one second more.
+#[test]
+fn a_pause_holds_updates_for_seven_days() {
+    let paused_at = "2026-12-19T10:00:00+00:00";
+    let seven_days = chrono::Duration::from_std(STALE_PAUSE).unwrap();
+    assert_eq!(seven_days, chrono::Duration::days(7));
+    let second = chrono::Duration::seconds(1);
+    assert!(pause_holds_updates(paused_at, at(paused_at) + seven_days - second), "just under");
+    assert!(!pause_holds_updates(paused_at, at(paused_at) + seven_days), "seven days");
+    assert!(!pause_holds_updates(paused_at, at(paused_at) + seven_days + second), "just over");
+    // Another offset is the same moment; a pause ahead of the clock still holds.
+    assert!(pause_holds_updates("2026-12-19T17:00:00+07:00", at(paused_at) + seven_days - second));
+    assert!(pause_holds_updates(paused_at, at(paused_at) - chrono::Duration::hours(1)));
+    // A time that cannot be read does not hold: it could never stop holding.
+    for broken in ["", "yesterday", "2026-13-40T99:00:00Z", "1735000000"] {
+        assert!(!pause_holds_updates(broken, at(paused_at)), "{broken:?}");
+    }
+}
+
+/// From the database: the time of the run's last pause counts, else its start; a running run
+/// holds whatever its age; a broken time holds nothing.
+#[tokio::test]
+async fn which_runs_hold_updates() {
+    let fixture = Fixture::new();
+    let paused_at = "2026-12-19T10:00:00+00:00";
+    let seven_days = chrono::Duration::days(7);
+    let second = chrono::Duration::seconds(1);
+    let paused = fixture.pause_a_run_at("2026-12-01T10:00:00+00:00");
+    fixture.db.mark_run_resumed(&paused).unwrap();
+    fixture.db.append_run_event_at(&paused, &serde_json::json!({"type": "run_paused"}), paused_at).unwrap();
+    fixture.db.mark_run_paused(&paused, "{}", &serde_json::json!([])).unwrap();
+    assert!(has_active_runs_at(&fixture.db, at(paused_at) + seven_days - second), "the last pause counts");
+    assert!(!has_active_runs_at(&fixture.db, at(paused_at) + seven_days + second));
+
+    // Paused without a `run_paused` event: its start counts (it started now).
+    let without_event = fixture.start_a_run();
+    fixture.db.mark_run_paused(&without_event, "{}", &serde_json::json!([])).unwrap();
+    let now = chrono::Utc::now();
+    assert!(has_active_runs_at(&fixture.db, now));
+    assert!(!has_active_runs_at(&fixture.db, now + seven_days + chrono::Duration::minutes(1)));
+    fixture.db.finish_run(&without_event, crate::storage::models::RunStatus::Aborted, None, None).unwrap();
+
+    // A broken pause time does not hold.
+    fixture.pause_a_run_at("not a time");
+    assert!(!has_active_runs_at(&fixture.db, at(paused_at) + seven_days + second));
+
+    // A run that is working holds, however long ago it started.
+    let running = fixture.start_a_run();
+    assert!(has_active_runs_at(&fixture.db, now + chrono::Duration::days(365)));
+    fixture.db.finish_run(&running, crate::storage::models::RunStatus::Succeeded, None, None).unwrap();
+    assert!(!has_active_runs_at(&fixture.db, now + chrono::Duration::days(365)));
+}
+
+/// Runs left waiting at a question since long ago no longer hold the updates; one paused
+/// recently still does.
+#[tokio::test]
+async fn runs_left_waiting_for_long_no_longer_hold_updates() {
+    let fixture = trusted_fixture().await;
+    fixture.publish_with_env("1.1.0", tarball_at("1.1.0", false), &["FIXTURE_ECHO_TOKEN"]);
+    let now = chrono::Utc::now();
+    let recent = fixture.pause_a_run_at(&(now - chrono::Duration::days(6)).to_rfc3339());
+    fixture.pause_a_run_at(&(now - chrono::Duration::days(10)).to_rfc3339());
+    fixture.pause_a_run_at(&(now - chrono::Duration::days(10)).to_rfc3339());
+
+    assert_eq!(fixture.service.run_auto_update_cycle().await, AutoUpdateOutcome::RunsActive);
+    assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");
+
+    fixture.db.finish_run(&recent, crate::storage::models::RunStatus::Aborted, None, None).unwrap();
+    let outcome = fixture.service.run_auto_update_cycle().await;
+    assert!(matches!(outcome, AutoUpdateOutcome::Checked { stopped_for_runs: false, .. }), "{outcome:?}");
+    assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.1.0");
+}
+
+/// The log says a run no longer holds updates once, not at every try every 15 minutes.
+#[test]
+fn a_stale_run_is_told_once() {
+    assert!(first_time_stale("test-only-stale-run-a"));
+    assert!(!first_time_stale("test-only-stale-run-a"));
+    assert!(!first_time_stale("test-only-stale-run-a"));
+    assert!(first_time_stale("test-only-stale-run-b"));
 }

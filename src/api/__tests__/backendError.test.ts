@@ -108,3 +108,43 @@ describe('agent graph error readers', () => {
     expect(invalidGraphProblems(new Error('other'))).toEqual([])
   })
 })
+
+describe('plugin_steps_gone errors from the backend', () => {
+  afterEach(() => setLocale('en'))
+
+  const backendText = 'Fixture Echo 1.1.0 no longer has the step "Echo" this run uses. The run stays paused: stop it, or install a version of Fixture Echo that has this step.'
+  const raw = (details: unknown) => ({ code: 'plugin_steps_gone', message: backendText, details })
+  const one = { plugins: [{ plugin: 'Fixture Echo', version: '1.1.0', steps: ['Echo'] }] }
+
+  it('name the plugin, its version and the step, and say what to do, in the app language', () => {
+    setLocale('en')
+    const error = toBackendError(raw(one))
+    expect(error.code).toBe('plugin_steps_gone')
+    expect(error.details).toEqual(one)
+    expect(error.message).toBe(
+      'Fixture Echo 1.1.0 no longer has the step “Echo” this run uses. The run stays paused: stop it, or install a version of Fixture Echo that has this step.',
+    )
+    setLocale('id')
+    expect(toBackendError(raw(one)).message).toBe(
+      'Fixture Echo 1.1.0 tidak lagi punya langkah “Echo” yang dipakai run ini. Run tetap dijeda: hentikan run ini, atau pasang versi Fixture Echo yang punya langkah ini.',
+    )
+  })
+
+  it('list every step of every plugin', () => {
+    setLocale('en')
+    const two = {
+      plugins: [
+        { plugin: 'Mail', version: '1.2.0', steps: ['Send'] },
+        { plugin: 'Sheets', version: '2.0.0', steps: ['A', 'B', 'C'] },
+      ],
+    }
+    expect(toBackendError(raw(two)).message).toBe(
+      'Mail 1.2.0 no longer has the step “Send” this run uses. Sheets 2.0.0 no longer has the steps “A”, “B” and “C” this run uses. The run stays paused: stop it, or install versions of Mail and Sheets that have these steps.',
+    )
+  })
+
+  it('keep the backend text when the details are not readable', () => {
+    expect(toBackendError(raw({ plugins: [{ plugin: 'Fixture Echo' }] })).message).toBe(backendText)
+    expect(toBackendError(raw(null)).message).toBe(backendText)
+  })
+})

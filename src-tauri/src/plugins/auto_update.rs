@@ -10,9 +10,16 @@
 //!   ("needs your approval") and are never installed here. The same limit is checked
 //!   against the downloaded manifest before it replaces anything, so trust never
 //!   changes in the background.
-//! - Nothing is updated while any agent run is running or paused (a paused run
-//!   resumes with the plugins it compiled with); the check is retried after
-//!   [`RETRY_INTERVAL`].
+//! - Nothing is updated while any agent run is running, or was paused less than
+//!   [`STALE_PAUSE`] ago; the check is retried after [`RETRY_INTERVAL`]. A running run
+//!   holds the plugin processes it started with. A paused run holds nothing: when it
+//!   resumes (in the same process or after a restart alike) its workflow is compiled
+//!   again with the plugins installed then, and the steps still to run, a plugin step
+//!   that paused itself included, run on that version. Waiting keeps one run on one
+//!   version from start to end; a run left waiting longer than [`STALE_PAUSE`] no longer
+//!   holds every plugin update (security fixes included) for ever. A pause whose time
+//!   cannot be read does not hold either (it would hold for ever); the database not
+//!   answering does (it may answer at the next try).
 //! - Plugins are never installed or removed here, and trust is never changed.
 //! - Sideloaded (`local`) plugins are skipped: never auto-updated, never matched against
 //!   the catalog, even when it lists a plugin of the same name
@@ -41,12 +48,15 @@ use super::models::{CatalogIndex, PluginPermissions, PluginSource};
 use super::{settings, source, InstallMode, PluginService};
 use crate::desktop::app_settings::AppSettings;
 use crate::error::AppResult;
+use crate::storage::models::RunStatus;
 use crate::storage::Database;
 
 /// Time between two automatic checks.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// Time before the next try when runs were in progress.
 pub const RETRY_INTERVAL: Duration = Duration::from_secs(15 * 60);
+/// A run paused longer than this no longer holds automatic plugin updates.
+pub const STALE_PAUSE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 /// Delay after launch, so start-up (and the first runs) are not slowed down.
 const FIRST_CHECK_DELAY: Duration = Duration::from_secs(60);
 /// Settings row holding the recent automatic updates.
@@ -98,7 +108,7 @@ pub struct PluginBulkUpdateSummary {
 pub enum AutoUpdateOutcome {
     /// "Automatically update plugins" is off.
     Disabled,
-    /// Agent runs were running or paused: try again after [`RETRY_INTERVAL`].
+    /// Agent runs were running or recently paused: try again after [`RETRY_INTERVAL`].
     RunsActive,
     /// Neither the catalog nor its saved copy could be read.
     CatalogUnavailable(String),
@@ -271,12 +281,61 @@ impl PluginService {
     }
 }
 
-/// Whether any run is running or paused; an unreadable table counts as busy (safe side).
+/// Whether a run holds plugin updates now (see [`has_active_runs_at`]).
 fn has_active_runs(db: &Database) -> bool {
-    db.count_active_runs().map(|count| count > 0).unwrap_or_else(|error| {
-        log::warn!("could not count active runs, postponing plugin updates: {error}");
-        true
+    has_active_runs_at(db, chrono::Utc::now())
+}
+
+/// Whether a run holds plugin updates at `now`: one that is running, or one paused less than
+/// [`STALE_PAUSE`] before `now`. An unreadable table counts as busy (safe side, tried again
+/// soon); a pause time that cannot be read does not hold (it never could stop holding).
+pub(super) fn has_active_runs_at(db: &Database, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let runs = match db.unfinished_runs() {
+        Ok(runs) => runs,
+        Err(error) => {
+            log::warn!("could not read the active runs, postponing plugin updates: {error}");
+            return true;
+        }
+    };
+    runs.iter().any(|run| match run.status {
+        RunStatus::Paused => {
+            let holds = pause_holds_updates(&run.since, now);
+            if !holds && first_time_stale(&run.id) {
+                if chrono::DateTime::parse_from_rfc3339(&run.since).is_ok() {
+                    log::info!("run {} has waited since {}: it no longer holds plugin updates", run.id, run.since);
+                } else {
+                    log::warn!(
+                        "run {} has no readable pause time ({:?}): it does not hold plugin updates",
+                        run.id,
+                        run.since
+                    );
+                }
+            }
+            holds
+        }
+        _ => true,
     })
+}
+
+/// Whether `run_id` is told as no longer holding updates for the first time in this process: the
+/// check runs at every try (every [`RETRY_INTERVAL`] while another run holds the updates) and
+/// once per plugin it updates, so the log says it once per run, not all day.
+pub(super) fn first_time_stale(run_id: &str) -> bool {
+    static TOLD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let mut told = TOLD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if told.iter().any(|told_id| told_id == run_id) {
+        return false;
+    }
+    told.push(run_id.to_owned());
+    true
+}
+
+/// Whether a run paused at `paused_at` (RFC 3339) holds plugin updates at `now`: less than
+/// [`STALE_PAUSE`] ago (a time ahead of `now` too). `false` for a time that cannot be read.
+pub(super) fn pause_holds_updates(paused_at: &str, now: chrono::DateTime<chrono::Utc>) -> bool {
+    let Ok(paused_at) = chrono::DateTime::parse_from_rfc3339(paused_at) else { return false };
+    let waited = now.signed_duration_since(paused_at);
+    chrono::Duration::from_std(STALE_PAUSE).is_ok_and(|stale| waited < stale)
 }
 
 pub(super) fn read_history(db: &Database) -> AppResult<Vec<PluginAutoUpdate>> {

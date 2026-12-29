@@ -277,17 +277,38 @@ impl Database {
         Ok(count > 0)
     }
 
-    /// How many runs of any trigger are running or paused (waiting for the user): a
-    /// paused run resumes with the plugins it compiled with, so plugins are not replaced
-    /// under it.
-    pub fn count_active_runs(&self) -> AppResult<usize> {
+    /// The runs that are not finished (running or paused), each with the time that tells how
+    /// long it has waited (`plugins::auto_update`): for a paused run when it paused (its last
+    /// `run_paused` event, else its start: a pause stored without its event), for a running
+    /// run its start. The time is the stored RFC 3339 text, unchecked.
+    pub fn unfinished_runs(&self) -> AppResult<Vec<UnfinishedRun>> {
         let connection = self.lock()?;
-        let count: i64 = connection.query_row(
-            "SELECT COUNT(*) FROM runs WHERE status IN (?1, ?2)",
-            params![RunStatus::Running, RunStatus::Paused],
-            |row| row.get(0),
+        let mut statement = connection.prepare(
+            "SELECT id, status, CASE WHEN status = ?2 THEN COALESCE(
+                 (SELECT paused.created_at FROM run_events AS paused
+                  WHERE paused.run_id = runs.id AND json_extract(paused.event_json, '$.type') = 'run_paused'
+                  ORDER BY paused.seq DESC LIMIT 1),
+                 started_at) ELSE started_at END
+             FROM runs WHERE status IN (?1, ?2) ORDER BY started_at ASC, rowid ASC",
         )?;
-        Ok(usize::try_from(count).unwrap_or(0))
+        let runs = statement
+            .query_map(params![RunStatus::Running, RunStatus::Paused], |row| {
+                Ok(UnfinishedRun { id: row.get(0)?, status: row.get(1)?, since: row.get(2)? })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(runs)
+    }
+
+    /// [`Self::append_run_event`] with the time it is stored at given (tests of waiting runs).
+    #[cfg(test)]
+    pub(crate) fn append_run_event_at(
+        &self,
+        run_id: &str,
+        event: &serde_json::Value,
+        created_at: &str,
+    ) -> AppResult<i64> {
+        let connection = self.lock()?;
+        insert_run_event(&connection, run_id, event, created_at)
     }
 
     /// Runs left in `Running` by a crash or quit are marked `Failed` at start-up.
@@ -340,6 +361,15 @@ impl Database {
 
 fn is_terminal(status: RunStatus) -> bool {
     matches!(status, RunStatus::Succeeded | RunStatus::Failed | RunStatus::Aborted)
+}
+
+/// A run that is running or paused, see [`Database::unfinished_runs`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnfinishedRun {
+    pub id: String,
+    pub status: RunStatus,
+    /// When a paused run paused (else when it started), RFC 3339 as stored.
+    pub since: String,
 }
 
 fn resolve_limit(requested_limit: Option<i64>) -> AppResult<i64> {
@@ -807,6 +837,31 @@ mod tests {
             .unwrap();
         let ids: Vec<String> = runs.into_iter().map(|run| run.id).collect();
         assert_eq!(ids, [monday.id, tuesday.id]);
+    }
+
+    #[test]
+    fn unfinished_runs_say_since_when_a_paused_run_waits() {
+        let database = test_database();
+        let agent = create_test_agent(&database, "Waiter");
+        let paused = database.insert_run(&agent.id, 1, RunTrigger::Manual).unwrap();
+        database.append_run_event_at(&paused.id, &json!({"type": "run_paused"}), "2026-12-01T00:00:00+00:00").unwrap();
+        database.append_run_event_at(&paused.id, &json!({"type": "run_resumed"}), "2026-12-02T00:00:00+00:00").unwrap();
+        database.append_run_event_at(&paused.id, &json!({"type": "run_paused"}), "2026-12-19T00:00:00+00:00").unwrap();
+        database.mark_run_paused(&paused.id, "{}", &json!([])).unwrap();
+        let without_event = database.insert_run(&agent.id, 1, RunTrigger::Manual).unwrap();
+        database.mark_run_paused(&without_event.id, "{}", &json!([])).unwrap();
+        let running = database.insert_run(&agent.id, 1, RunTrigger::Schedule).unwrap();
+        let done = database.insert_run(&agent.id, 1, RunTrigger::Manual).unwrap();
+        database.finish_run(&done.id, RunStatus::Succeeded, None, None).unwrap();
+
+        let runs = database.unfinished_runs().unwrap();
+        let found = |id: &str| runs.iter().find(|run| run.id == id).cloned();
+        assert_eq!(runs.len(), 3);
+        let paused = found(&paused.id).unwrap();
+        assert_eq!((paused.status, paused.since.as_str()), (RunStatus::Paused, "2026-12-19T00:00:00+00:00"));
+        assert_eq!(found(&without_event.id).unwrap().since, without_event.started_at);
+        assert_eq!(found(&running.id).unwrap().status, RunStatus::Running);
+        assert!(found(&done.id).is_none());
     }
 
     #[test]

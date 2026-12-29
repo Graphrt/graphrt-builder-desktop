@@ -80,6 +80,18 @@ export interface PluginAsksForMoreDetails {
   requested: PluginPermissions
 }
 
+/** The steps a paused run uses that the installed version of one plugin no longer has. */
+export interface GoneSteps {
+  plugin: string
+  version: string
+  steps: string[]
+}
+
+/** `plugin_steps_gone`: per plugin, its installed version and the steps it dropped. */
+export interface PluginStepsGoneDetails {
+  plugins: GoneSteps[]
+}
+
 /** `draft_not_valid`: the last technical problem of the draft, for a "details" line. */
 export interface DraftNotValidDetails {
   problem: string
@@ -117,6 +129,7 @@ export interface BackendErrorDetailsByCode {
   plugin_asks_for_more: PluginAsksForMoreDetails
   draft_not_valid: DraftNotValidDetails
   plugin_step_failed: PluginStepFailedDetails
+  plugin_steps_gone: PluginStepsGoneDetails
   online_switch_failed: OnlineSwitchFailedDetails
   deploy_failed: DeployProblem
   credit_required: CreditRequiredDetails
@@ -180,6 +193,7 @@ export function parseBackendErrorDetails(code: BackendErrorCode, rawDetails: unk
   if (code === 'plugin_step_failed') {
     return typeof rawDetails.kind === 'string' && rawDetails.kind ? { kind: rawDetails.kind } : null
   }
+  if (code === 'plugin_steps_gone') return parsePluginStepsGone(rawDetails)
   if (code === 'online_switch_failed') {
     const { releaseNumber, inUseNumber } = rawDetails
     if (typeof releaseNumber !== 'number') return null
@@ -217,6 +231,19 @@ function parsePluginAsksForMore(rawDetails: Record<string, unknown>): PluginAsks
     version,
     requested: { network, secrets, env: envList, secretNames: secretNameList, domains: domainList, readFolders: readList, writeFolders: writeList, programs: programList, anyProgram },
   }
+}
+
+/** `plugin_steps_gone` details; null unless every entry has a plugin, a version and steps. */
+function parsePluginStepsGone(rawDetails: Record<string, unknown>): PluginStepsGoneDetails | null {
+  if (!Array.isArray(rawDetails.plugins) || rawDetails.plugins.length === 0) return null
+  const plugins: GoneSteps[] = []
+  for (const entry of rawDetails.plugins as unknown[]) {
+    if (!isRecord(entry) || typeof entry.plugin !== 'string' || typeof entry.version !== 'string' || !Array.isArray(entry.steps)) return null
+    const steps = entry.steps.filter((step): step is string => typeof step === 'string')
+    if (steps.length === 0) return null
+    plugins.push({ plugin: entry.plugin, version: entry.version, steps })
+  }
+  return { plugins }
 }
 
 const deployProviders: readonly string[] = ['fly', 'google_cloud', 'aws', 'azure', 'kubernetes'] satisfies DeployProvider[]
@@ -272,6 +299,14 @@ function localizedBackendMessage(code: BackendErrorCode, backendMessage: string,
     if (reason === 'insufficient_credit') return messages().graphrtCredit.refusedInsufficientShort
     if (reason === 'confirm_required') return messages().graphrtCredit.refusedConfirmShort
     return backendMessage
+  }
+  if (code === 'plugin_steps_gone') {
+    const gone = (details as PluginStepsGoneDetails | null)?.plugins
+    if (!gone) return backendMessage
+    const t = messages().plugins
+    const stepCount = gone.reduce((count, plugin) => count + plugin.steps.length, 0)
+    const what = gone.map((plugin) => t.errorStepsGone(plugin.plugin, plugin.version, plugin.steps))
+    return [...what, t.errorStepsGoneWhatToDo(gone.map((plugin) => plugin.plugin), stepCount)].join(' ')
   }
   if (code === 'online_switch_failed') {
     const switchDetails = details as OnlineSwitchFailedDetails | null

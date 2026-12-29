@@ -428,6 +428,25 @@ impl Fixture {
         self.downloader.serve(TARBALL_URL, tarball);
     }
 
+    /// Serves `fixture-echo` at `version`: its manifest changed by `edit_manifest`, and its
+    /// `plugin.mjs` by `edit_script` (the manifest's checksum follows).
+    pub(crate) fn publish_echo_version(
+        &self,
+        version: &str,
+        edit_manifest: impl FnOnce(&mut serde_json::Value),
+        edit_script: impl FnOnce(String) -> String,
+    ) {
+        let mut files = fixture_files();
+        let script = edit_script(String::from_utf8(files[1].1.clone()).unwrap());
+        let mut manifest: serde_json::Value = serde_json::from_slice(&files[0].1).unwrap();
+        manifest["version"] = version.into();
+        manifest["checksums"]["plugin.mjs"] = super::archive::sha256_hex(script.as_bytes()).into();
+        edit_manifest(&mut manifest);
+        files[0].1 = serde_json::to_vec_pretty(&manifest).unwrap();
+        files[1].1 = script.into_bytes();
+        self.publish(version, tarball(&files, &[]));
+    }
+
     /// Like [`Fixture::publish`], with the never-installed fixture plugins in the catalog too.
     fn publish_with_extras(&self, version: &str, tarball: Vec<u8>) {
         let sha = super::archive::sha256_hex(&tarball);
