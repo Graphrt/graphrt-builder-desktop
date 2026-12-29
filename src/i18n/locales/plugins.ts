@@ -144,6 +144,9 @@ export const plugins = defineMessages(
     approvePackageIntro: (plugin: string, version: string) =>
       `The package of ${plugin} v${version} asks for more than the catalog listed. Here is everything it asks for. Nothing is installed until you say yes.`,
     approveEverything: 'What it asks for',
+    approveInstallTitle: (plugin: string, version: string) => `Install ${plugin} v${version}?`,
+    approveSwitchTitle: (version: string, installedVersion: string) => `Use v${version} instead of v${installedVersion}?`,
+    approveSwitchIntro: 'It asks for nothing new.',
     approveVersionTrust: 'This version will not be trusted until you trust it again.',
     approveInstallButton: 'Approve and install',
     errorAsksForMore: (version: string) =>
@@ -493,6 +496,9 @@ export const plugins = defineMessages(
     approvePackageIntro: (plugin, version) =>
       `Paket ${plugin} v${version} meminta lebih banyak daripada yang tertulis di katalog. Ini semua yang dimintanya. Belum ada yang dipasang sampai kamu setuju.`,
     approveEverything: 'Yang diminta',
+    approveInstallTitle: (plugin, version) => `Pasang ${plugin} v${version}?`,
+    approveSwitchTitle: (version, installedVersion) => `Pakai v${version} menggantikan v${installedVersion}?`,
+    approveSwitchIntro: 'Versi ini tidak meminta izin baru.',
     approveVersionTrust: 'Versi ini tidak dipercaya sampai kamu mempercayainya lagi.',
     approveInstallButton: 'Setujui dan pasang',
     errorAsksForMore: (version) =>

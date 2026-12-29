@@ -60,17 +60,17 @@ export function pluginMarketplaceBadge(item: PluginListItem): string | null {
 }
 
 /**
- * One version. "Use vX" installs it with what the installed version asks for (nothing for a first install):
- * a version asking for nothing new switches at once, one asking for more is not installed and the page asks
- * with everything its package asks for (`PluginOperationFeedback`), so a catalog entry that lists less than
- * its package never blocks it.
+ * One version. "Use vX" first only looks at the package (downloaded and checked, nothing installed), then the page
+ * asks once with what that package asks for (`PluginOperationFeedback`), so a catalog entry that lists less than
+ * its package never blocks it. A failure before the question shows under the row, one after it in the question.
  */
 function VersionRow({ info, item, plugins, onInstalled }: { info: PluginVersionInfo; item: PluginListItem; plugins: PluginsState; onInstalled: () => void }) {
   const t = messages().plugins
   const [isInstalling, setIsInstalling] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const canInstall = !info.installed && !info.yanked
-  const isBusy = plugins.operationByName[item.name] !== undefined
+  const isBusy = plugins.operationByName[item.name] !== undefined || plugins.approvalByName[item.name] !== undefined
+  const isAsking = plugins.approvalByName[item.name] !== undefined
 
   async function install() {
     setIsInstalling(true)
@@ -78,6 +78,7 @@ function VersionRow({ info, item, plugins, onInstalled }: { info: PluginVersionI
     try {
       const outcome = await plugins.installVersion(item.name, info.version)
       if (outcome.status === 'installed') onInstalled()
+      // A no leaves nothing to say.
       if (outcome.status === 'failed') setError(t.versionInstallFailed(describeError(outcome.error)))
     } finally {
       setIsInstalling(false)
@@ -93,7 +94,7 @@ function VersionRow({ info, item, plugins, onInstalled }: { info: PluginVersionI
         {info.installed && <Badge>{t.versionInstalledBadge}</Badge>}
         {canInstall && (
           <Button variant="secondary" size="sm" className="ml-auto" disabled={isBusy} onClick={() => void install()}>
-            {isInstalling ? t.installingVersion : t.useVersion(info.version)}
+            {isInstalling && !isAsking ? t.installingVersion : t.useVersion(info.version)}
           </Button>
         )}
       </div>

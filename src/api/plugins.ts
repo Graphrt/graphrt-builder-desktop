@@ -85,10 +85,13 @@ export function listPluginVersions(name: string): Promise<PluginVersionInfo[]> {
  *
  * @param name - Plugin name (string)
  * @param version - e.g. "0.9.0" or "1.1.0-beta.1" (string)
- * @param approvedPermissions - What the page showed; a version asking for more is refused (PluginPermissions)
- * @throws BackendError - `not_found` for a version the marketplace does not have, `invalid_input` for a withdrawn one
+ * @param approvedPermissions - What the person approved; a version asking for more is refused. Null only looks:
+ *   the package is downloaded and checked, nothing is installed, and it always rejects with `plugin_asks_for_more`
+ *   holding what it asks for (PluginPermissions | null)
+ * @throws BackendError - `not_found` for a version the marketplace does not have, `invalid_input` for a withdrawn one,
+ *   `plugin_asks_for_more` with everything the package asks for
  */
-export function installPluginVersion(name: string, version: string, approvedPermissions: PluginPermissions): Promise<InstalledPlugin> {
+export function installPluginVersion(name: string, version: string, approvedPermissions: PluginPermissions | null): Promise<InstalledPlugin> {
   if (__SAMPLE_BACKEND__ && !hasRealBackend()) return Promise.reject(new Error(messages().plugins.versionsNeedDesktop))
   return callBackend('install_plugin_version', { name, version, permissions: approvedPermissions })
 }

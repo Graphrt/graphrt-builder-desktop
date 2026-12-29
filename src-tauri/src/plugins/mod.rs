@@ -155,6 +155,17 @@ impl InstallMode {
     fn approved_version(permissions: PluginPermissions, version: &str) -> Self {
         Self { version: Some(version.to_owned()), ..Self::approved(permissions) }
     }
+
+    /// Downloads and checks one marketplace version, then refuses it with what it asks for:
+    /// never installs anything (the first press on the Versions list).
+    fn look_at_version(version: &str) -> Self {
+        let origin = install::PermissionLimitOrigin::OnlyLook;
+        Self {
+            permission_limit: Some(install::PermissionLimit { permissions: PluginPermissions::default(), origin }),
+            reports_progress: true,
+            version: Some(version.to_owned()),
+        }
+    }
 }
 
 /// What [`PluginService::new`] needs.
@@ -973,10 +984,8 @@ impl PluginService {
 
     /// Installs (or switches an installed plugin to) one version the marketplace pins: an
     /// earlier one or a beta. A yanked version is refused. Auto-update later only moves it to a
-    /// newer stable version. `approved` is the limit as for [`PluginService::install`]: the
-    /// Versions list first sends the installed version's permissions (none for a first install),
-    /// so a version asking for nothing new switches at once and one asking for more is refused
-    /// with everything its package asks for, which the person then sees and approves.
+    /// newer stable version. `approved` is the limit as for [`PluginService::install`]: what the
+    /// person saw after [`PluginService::look_at_version`] and agreed to.
     ///
     /// # Errors
     /// `NotFound` when the marketplace is not in use or does not pin it, `InvalidInput` when it
@@ -988,6 +997,17 @@ impl PluginService {
         approved: &PluginPermissions,
     ) -> AppResult<InstalledPlugin> {
         self.install_with(name, &InstallMode::approved_version(approved.clone(), version)).await
+    }
+
+    /// Downloads and checks one marketplace version like [`PluginService::install_version`], then
+    /// answers with everything the verified package asks for. Never installs or changes anything.
+    ///
+    /// # Errors
+    /// Always: `PluginAsksForMore` (reason `OnlyLooked`) with what the package asks for when it
+    /// passed every check; otherwise as [`PluginService::install_version`] (withdrawn, needs a
+    /// newer app, offline...).
+    pub async fn look_at_version(&self, name: &str, version: &str) -> AppResult<InstalledPlugin> {
+        self.install_with(name, &InstallMode::look_at_version(version)).await
     }
 
     /// Reinstalls an installed plugin from the catalog's current version.

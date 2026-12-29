@@ -90,8 +90,18 @@ pub struct PermissionRefusal {
     pub requested: PluginPermissions,
     /// What was approved before (the screen's list, or the installed version's permissions).
     pub approved: PluginPermissions,
-    /// The limit was the installed version's permissions (an update nobody approved one by one).
-    pub over_installed: bool,
+    pub reason: PermissionRefusalReason,
+}
+
+/// Why a [`PermissionRefusal`] happened (only changes its message).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PermissionRefusalReason {
+    /// It asks for more than the person approved on screen.
+    BeyondApproval,
+    /// It asks for more than the installed version (an update nobody approved one by one).
+    BeyondInstalled,
+    /// Nothing was approved yet: the Versions list only looked at what the package asks for.
+    OnlyLooked,
 }
 
 impl PermissionRefusal {
@@ -99,14 +109,16 @@ impl PermissionRefusal {
     pub fn message(&self) -> String {
         let Self { plugin, version, .. } = self;
         let extra = self.requested.requests_beyond(&self.approved).join(", ");
-        if self.over_installed {
-            format!(
+        match self.reason {
+            PermissionRefusalReason::BeyondInstalled => format!(
                 "plugin {plugin} {version} asks for more permissions than the installed version ({extra}); update it yourself to approve them"
-            )
-        } else {
-            format!(
+            ),
+            PermissionRefusalReason::BeyondApproval => format!(
                 "plugin {plugin} {version} asks for more than you approved ({extra}); nothing was installed. Look at what it asks for again and approve it"
-            )
+            ),
+            PermissionRefusalReason::OnlyLooked => format!(
+                "plugin {plugin} {version} was checked and not installed; approve what it asks for to install it"
+            ),
         }
     }
 }

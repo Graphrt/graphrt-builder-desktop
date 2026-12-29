@@ -12,7 +12,7 @@ use graphrt_plugin::LoadedManifest;
 
 use super::archive::extract_plugin_tarball;
 use super::host::read_plugin;
-use super::models::{PermissionRefusal, PluginPermissions};
+use super::models::{PermissionRefusal, PermissionRefusalReason, PluginPermissions};
 use crate::error::{AppError, AppResult};
 
 /// A staging folder that is removed when dropped (also on early returns).
@@ -76,6 +76,9 @@ pub(super) enum PermissionLimitOrigin {
     InstalledVersion,
     /// What the user approved on screen (install card, builder requirement card).
     UserApproval,
+    /// Nothing is approved yet: the package is downloaded and checked, then always refused with
+    /// what it asks for, so nothing is installed (the first press on the Versions list).
+    OnlyLook,
 }
 
 /// Extracts `tarball` (already checksum-verified) for plugin `name`, checks it
@@ -172,15 +175,21 @@ fn check_release(dir: &Path, name: &str, expected_version: Option<&str>) -> AppR
 fn check_permission_limit(dir: &Path, name: &str, limit: &PermissionLimit) -> AppResult<()> {
     let manifest = read_plugin(dir).map_err(AppError::InvalidInput)?;
     let requested = PluginPermissions::from(&manifest.manifest.permissions);
-    if !requested.asks_for_more_than(&limit.permissions) {
+    let only_look = limit.origin == PermissionLimitOrigin::OnlyLook;
+    if !only_look && !requested.asks_for_more_than(&limit.permissions) {
         return Ok(());
     }
+    let reason = match limit.origin {
+        PermissionLimitOrigin::InstalledVersion => PermissionRefusalReason::BeyondInstalled,
+        PermissionLimitOrigin::UserApproval => PermissionRefusalReason::BeyondApproval,
+        PermissionLimitOrigin::OnlyLook => PermissionRefusalReason::OnlyLooked,
+    };
     Err(AppError::PluginAsksForMore(Box::new(PermissionRefusal {
         plugin: name.to_owned(),
         version: manifest.manifest.version.clone(),
         requested,
         approved: limit.permissions.clone(),
-        over_installed: limit.origin == PermissionLimitOrigin::InstalledVersion,
+        reason,
     })))
 }
 

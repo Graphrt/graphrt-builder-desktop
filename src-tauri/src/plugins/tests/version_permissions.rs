@@ -5,7 +5,7 @@
 
 use super::marketplace::{marketplace_service, publish_marketplace_asking, PackageAsks};
 use super::*;
-use crate::plugins::models::{PermissionRefusal, PluginPermissions};
+use crate::plugins::models::{PermissionRefusal, PermissionRefusalReason, PluginPermissions};
 
 const BETA: &str = "1.1.0-beta.1";
 const EXTRA_SETTING: &str = "FIXTURE_ECHO_EXTRA";
@@ -104,7 +104,7 @@ async fn a_first_install_from_the_versions_list_is_refused_until_everything_it_a
     let refused = refusal(service.install_version(PLUGIN, BETA, &PluginPermissions::default()).await.unwrap_err());
 
     assert_eq!(refused.requested, wider_permissions());
-    assert!(!refused.over_installed);
+    assert_eq!(refused.reason, PermissionRefusalReason::BeyondApproval);
     assert!(service.list_installed().unwrap().is_empty());
     assert_eq!(fixture.plugin_folder_entries(), Vec::<String>::new());
     let installed = service.install_version(PLUGIN, BETA, &refused.requested).await.unwrap();
@@ -136,4 +136,25 @@ async fn the_refusal_reaches_the_screen_with_everything_the_package_asks_for() {
     assert_eq!(sent["details"]["version"], BETA);
     let requested: PluginPermissions = serde_json::from_value(sent["details"]["requested"].clone()).unwrap();
     assert_eq!(requested, wider_permissions(), "the screen can send it back as the approval");
+}
+
+#[tokio::test]
+async fn looking_at_a_version_never_installs_and_says_everything_its_package_asks_for() {
+    let (fixture, service) = marketplace_with_wider_beta(false);
+    service.catalog(true).await.unwrap();
+
+    // A first install, and a version that asks for nothing the installed one lacks: both only looked at.
+    let first = refusal(service.look_at_version(PLUGIN, BETA).await.unwrap_err());
+    assert_eq!(first.requested, wider_permissions());
+    assert_eq!(first.reason, PermissionRefusalReason::OnlyLooked);
+    assert!(service.list_installed().unwrap().is_empty());
+    assert_eq!(fixture.plugin_folder_entries(), Vec::<String>::new());
+
+    service.install_version(PLUGIN, BETA, &wider_permissions()).await.unwrap();
+    let older = refusal(service.look_at_version(PLUGIN, "0.9.5").await.unwrap_err());
+    assert_eq!(older.requested, echo_catalog_permissions());
+    assert_eq!(service.installed(PLUGIN).unwrap().version, BETA, "nothing changed");
+
+    let withdrawn_or_unknown = service.look_at_version(PLUGIN, "5.0.0").await.unwrap_err();
+    assert!(matches!(withdrawn_or_unknown, AppError::NotFound(_)), "{withdrawn_or_unknown}");
 }

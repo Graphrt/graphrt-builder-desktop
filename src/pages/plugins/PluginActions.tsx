@@ -6,9 +6,9 @@ import { Button, type ButtonSize } from '@/components/ui'
 import { findInventoryDisplayName, type PendingPermissionApproval, type PluginsState } from '@/hooks/usePlugins'
 import { describeError } from '@/lib/agentDisplay'
 import { explainBackendError } from '@/lib/errorHelp'
-import { hasPermissions, permissionChanges } from '@/lib/pluginPermissions'
-import { describeDeclaredAccess, describeInstallProgress, type PluginListItem } from './pluginDisplay'
-import { useT } from '@/i18n'
+import { permissionsAddedOver } from '@/lib/pluginPermissions'
+import { describeDeclaredAccess, describeInstallProgress, describePluginPermissions, type PluginListItem } from './pluginDisplay'
+import { messages, useT } from '@/i18n'
 
 interface PluginActionProps {
   item: PluginListItem
@@ -58,10 +58,8 @@ export function PluginInstallButton({ item, plugins, size = 'sm', ariaLabel, wit
   )
 }
 
-/** The permissions of one side of an update, in the words of the plugin page. */
-function PermissionLines({ permissions }: { permissions: PluginPermissions }) {
-  const t = useT().plugins
-  const lines = [...(permissions.secrets ? [t.receivesSecrets] : []), ...(permissions.env.length > 0 ? [t.readsSettingsList(permissions.env.join(', '))] : []), ...describeDeclaredAccess(permissions)]
+/** Lines as a bullet list, in the words of the plugin page. */
+function LineList({ lines }: { lines: string[] }) {
   return (
     <ul className="m-0 flex list-disc flex-col gap-1 pl-5">
       {lines.map((line) => (
@@ -71,68 +69,95 @@ function PermissionLines({ permissions }: { permissions: PluginPermissions }) {
   )
 }
 
+/** One side of an update (what is new, what is dropped), in the words of the plugin page. */
+function changeLines(permissions: PluginPermissions, network: boolean): string[] {
+  const t = messages().plugins
+  return [...(network ? [t.connectsInternet] : []), ...(permissions.secrets ? [t.receivesSecrets] : []), ...(permissions.env.length > 0 ? [t.readsSettingsList(permissions.env.join(', '))] : []), ...describeDeclaredAccess(permissions)]
+}
+
 interface PermissionApprovalDialogProps {
   title: string
   intro: string
-  /** What is new compared to the installed version (null for a plugin that is not installed). */
-  added: PluginPermissions | null
-  /** What the installed version asked for and this one no longer does. */
-  removed: PluginPermissions | null
-  /** Everything it asks for, for a plugin that is not installed yet. */
-  everything: PluginPermissions | null
-  trustNote: string | null
+  /** What is new compared to the installed version, as lines; empty when nothing is new or it is not installed. */
+  added: string[]
+  /** What the installed version asked for and this one no longer does, as lines. */
+  removed: string[]
+  /** Everything it asks for, as lines; empty only for a short question that adds nothing. */
+  everything: string[]
+  notes: string[]
   confirmLabel: string
   onApprove: () => void
   onCancel: () => void
   isBusy: boolean
+  /** Why the install after the yes failed (the dialog stays open). */
+  error?: string | null
 }
 
 /**
- * The question before a plugin gets more than it has: what is new (and what is dropped), or everything a plugin
- * that is not installed asks for, in plain words, and a button that approves exactly that.
+ * The question before a plugin gets something: what is new and what is dropped, then everything it asks for, in
+ * plain words, and a button that approves exactly that.
  */
-function PermissionApprovalDialog({ title, intro, added, removed, everything, trustNote, confirmLabel, onApprove, onCancel, isBusy: busy }: PermissionApprovalDialogProps) {
+function PermissionApprovalDialog({ title, intro, added, removed, everything, notes, confirmLabel, onApprove, onCancel, isBusy: busy, error = null }: PermissionApprovalDialogProps) {
   const t = useT().plugins
   return (
-    <ConfirmChangeDialog title={title} confirmLabel={confirmLabel} cancelLabel={t.approveUpdateCancel} onConfirm={onApprove} onCancel={onCancel} isBusy={busy}>
+    <ConfirmChangeDialog title={title} confirmLabel={busy ? t.installingVersion : confirmLabel} cancelLabel={t.approveUpdateCancel} onConfirm={onApprove} onCancel={onCancel} isBusy={busy}>
       <p className="m-0">{intro}</p>
-      {everything && (
-        <div className="flex flex-col gap-1">
-          <span className="font-medium text-ink">{t.approveEverything}</span>
-          <PermissionLines permissions={everything} />
-        </div>
-      )}
-      {added && (
+      {added.length > 0 && (
         <div className="flex flex-col gap-1">
           <span className="font-medium text-ink">{t.approveUpdateNew}</span>
-          <PermissionLines permissions={added} />
+          <LineList lines={added} />
         </div>
       )}
-      {removed && describeDeclaredAccess(removed).length + removed.env.length > 0 && (
+      {everything.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="font-medium text-ink">{t.approveEverything}</span>
+          <LineList lines={everything} />
+        </div>
+      )}
+      {removed.length > 0 && (
         <div className="flex flex-col gap-1">
           <span className="font-medium text-ink">{t.approveUpdateDropped}</span>
-          <PermissionLines permissions={removed} />
+          <LineList lines={removed} />
         </div>
       )}
-      {trustNote && <p className="m-0 text-[13px] text-muted">{trustNote}</p>}
+      {notes.map((note) => (
+        <p key={note} className="m-0 text-[13px] text-muted">
+          {note}
+        </p>
+      ))}
+      {error && (
+        <p role="alert" className="m-0 text-[13px] text-danger">
+          {t.versionInstallFailed(error)}
+        </p>
+      )}
     </ConfirmChangeDialog>
   )
 }
 
+/** What is new and what is dropped from `installed` to `requested`, as lines (internet access included). */
+function describeChanges(requested: PluginPermissions, installed: PluginPermissions): { added: string[]; removed: string[] } {
+  return {
+    added: changeLines(permissionsAddedOver(requested, installed), requested.network && !installed.network),
+    removed: changeLines(permissionsAddedOver(installed, requested), installed.network && !requested.network),
+  }
+}
+
 /**
  * The question before an update that asks for more: what is new (and what is dropped) in plain
- * words, and a button that approves exactly that (graphrt's `--approve-permissions`).
+ * words, then everything it asks for, and a button that approves exactly that (graphrt's `--approve-permissions`).
  */
 function ApproveUpdateDialog({ item, onApprove, onCancel, isBusy: busy }: { item: PluginListItem; onApprove: () => void; onCancel: () => void; isBusy: boolean }) {
   const t = useT().plugins
+  const added = item.permissionChanges ? changeLines(item.permissionChanges.added, false) : []
+  const removed = item.permissionChanges ? changeLines(item.permissionChanges.removed, false) : []
   return (
     <PermissionApprovalDialog
       title={t.approveUpdateTitle(item.displayName)}
       intro={t.approveUpdateIntro(item.displayName, item.version)}
-      added={item.permissionChanges?.added ?? null}
-      removed={item.permissionChanges?.removed ?? null}
-      everything={null}
-      trustNote={t.approveUpdateTrust}
+      added={added}
+      removed={removed}
+      everything={describePluginPermissions(item.permissions, item.needsBrowser)}
+      notes={[t.approveUpdateTrust]}
       confirmLabel={t.approveUpdateButton}
       onApprove={onApprove}
       onCancel={onCancel}
@@ -142,30 +167,65 @@ function ApproveUpdateDialog({ item, onApprove, onCancel, isBusy: busy }: { item
 }
 
 /**
- * The question after the backend refused an install because the verified package asks for more than was approved
- * (a version from the Versions list, or a catalog entry that listed less than its package): everything the package
- * asks for, with what is new marked. Nothing is installed unless the person says yes, and then exactly this list.
+ * The question for an install waiting for the person's yes (a version from the Versions list, or a catalog entry
+ * that listed less than its package). Always one question: a first install lists everything and says the plugin's
+ * code runs here, more permissions show what is new and the full list, and a version asking for nothing new asks
+ * shortly. Nothing is installed unless the person says yes, and then with exactly this list.
  */
 function PendingApprovalDialog({ name, pending, plugins }: { name: string; pending: PendingPermissionApproval; plugins: PluginsState }) {
   const t = useT().plugins
   const displayName = findInventoryDisplayName(plugins.data, name)
-  const { kind, version, requested, installed } = pending
-  const changes = installed ? permissionChanges(requested, installed) : null
-  const intro = kind !== 'version' ? t.approvePackageIntro(displayName, version) : installed ? t.approveVersionIntro(displayName, version) : t.approveFirstInstallIntro(displayName, version)
+  const { kind, version, requested, installed, installedVersion } = pending
+  const everything = describePluginPermissions(requested, false)
+  const common = { onApprove: () => void plugins.approvePermissions(name), onCancel: () => plugins.cancelApproval(name), isBusy: pending.isBusy, error: pending.error }
+  if (!installed) {
+    return (
+      <PermissionApprovalDialog
+        {...common}
+        title={t.approveInstallTitle(displayName, version)}
+        intro={kind === 'version' ? t.approveFirstInstallIntro(displayName, version) : t.approvePackageIntro(displayName, version)}
+        added={[]}
+        removed={[]}
+        everything={everything}
+        notes={[t.installTrustNote]}
+        confirmLabel={t.approveInstallButton}
+      />
+    )
+  }
+  const { added, removed } = describeChanges(requested, installed)
+  if (kind === 'version' && added.length === 0) {
+    return (
+      <PermissionApprovalDialog
+        {...common}
+        title={t.approveSwitchTitle(version, installedVersion ?? '')}
+        intro={t.approveSwitchIntro}
+        added={[]}
+        removed={removed}
+        everything={[]}
+        notes={[]}
+        confirmLabel={t.useVersion(version)}
+      />
+    )
+  }
+  const intro = kind === 'version' ? t.approveVersionIntro(displayName, version) : t.approvePackageIntro(displayName, version)
   return (
     <PermissionApprovalDialog
+      {...common}
       title={t.approveUpdateTitle(displayName)}
       intro={intro}
-      added={changes && hasPermissions(changes.added) ? changes.added : null}
-      removed={changes?.removed ?? null}
-      everything={installed ? null : requested}
-      trustNote={installed ? (kind === 'update' ? t.approveUpdateTrust : t.approveVersionTrust) : null}
+      added={added}
+      removed={removed}
+      everything={everything}
+      notes={added.length > 0 ? [kind === 'update' ? t.approveUpdateTrust : t.approveVersionTrust] : []}
       confirmLabel={kind === 'update' ? t.approveUpdateButton : t.approveInstallButton}
-      onApprove={() => void plugins.approvePermissions(name)}
-      onCancel={() => plugins.cancelApproval(name)}
-      isBusy={plugins.operationByName[name] !== undefined}
     />
   )
+}
+
+/** The question of an install waiting for the person's yes, for screens that show their own progress and errors. */
+export function PluginApprovalPrompt({ pluginName, plugins }: { pluginName: string; plugins: PluginsState }) {
+  const pending = plugins.approvalByName[pluginName]
+  return pending ? <PendingApprovalDialog name={pluginName} pending={pending} plugins={plugins} /> : null
 }
 
 export function PluginUpdateButton({ item, plugins, size = 'sm', describedBy }: PluginActionProps) {
@@ -221,7 +281,7 @@ export function PluginOperationFeedback({ pluginName, plugins }: { pluginName: s
   if (!progress && !browserProgress && !errorMessage && !pending) return null
   return (
     <div className="flex flex-col gap-1">
-      {pending && <PendingApprovalDialog name={pluginName} pending={pending} plugins={plugins} />}
+      <PluginApprovalPrompt pluginName={pluginName} plugins={plugins} />
       {browserProgress ? (
         <span role="status" className="text-[13px] text-ink-2">
           {browserProgress}
