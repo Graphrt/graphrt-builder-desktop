@@ -71,7 +71,7 @@ describe('sample plugins backend', () => {
 
   it('refuses to install or trust a plugin asking for more than was approved, like the desktop backend', async () => {
     const understated = { network: true, secrets: false, env: ['WHATSAPP_ACCESS_TOKEN'] }
-    await expectBackendError(samplePluginsBackend.installPlugin('whatsapp-api', understated), 'invalid_input')
+    await expectBackendError(samplePluginsBackend.installPlugin('whatsapp-api', understated), 'plugin_asks_for_more')
     expect(await readInstalled('whatsapp-api')).toBeUndefined()
 
     const installedPlugin = await samplePluginsBackend.installPlugin('whatsapp-api', (await samplePluginsBackend.listPluginCatalog(false)).plugins[0].permissions)

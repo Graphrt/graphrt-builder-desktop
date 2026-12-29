@@ -520,6 +520,8 @@ export type BackendErrorCode =
   | 'stopped'
   /** install / update / sideload: the plugin needs a newer version of the app (`details.minVersion`). */
   | 'needs_newer_app'
+  /** install / update / install a version: the package asks for more than was approved; nothing was installed (`details.requested` is everything it asks for). */
+  | 'plugin_asks_for_more'
   /** run_plugin_action: the plugin's step failed; `details.kind` is the plugin's error kind (`setup_required`…). */
   | 'plugin_step_failed'
   /** check / review / deploy / export: only a release goes online, and the agent has none yet. */

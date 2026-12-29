@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { installPluginVersion, listPluginVersions } from '@/api/plugins'
+import { listPluginVersions } from '@/api/plugins'
 import type { PluginVersionInfo } from '@/api/pluginTypes'
 import { Badge, Button, Icon } from '@/components/ui'
 import { useAsyncData } from '@/hooks/useAsyncData'
@@ -59,23 +59,27 @@ export function pluginMarketplaceBadge(item: PluginListItem): string | null {
   return null
 }
 
+/**
+ * One version. "Use vX" first only looks at the package (downloaded and checked, nothing installed), then the page
+ * asks once with what that package asks for (`PluginOperationFeedback`), so a catalog entry that lists less than
+ * its package never blocks it. A failure before the question shows under the row, one after it in the question.
+ */
 function VersionRow({ info, item, plugins, onInstalled }: { info: PluginVersionInfo; item: PluginListItem; plugins: PluginsState; onInstalled: () => void }) {
   const t = messages().plugins
-  const [isConfirming, setIsConfirming] = useState(false)
   const [isInstalling, setIsInstalling] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const canInstall = !info.installed && !info.yanked
+  const isBusy = plugins.operationByName[item.name] !== undefined || plugins.approvalByName[item.name] !== undefined
+  const isAsking = plugins.approvalByName[item.name] !== undefined
 
   async function install() {
     setIsInstalling(true)
     setError(null)
     try {
-      await installPluginVersion(item.name, info.version, item.installed?.permissions ?? item.permissions)
-      setIsConfirming(false)
-      await plugins.reload()
-      onInstalled()
-    } catch (installError) {
-      setError(t.versionInstallFailed(describeError(installError)))
+      const outcome = await plugins.installVersion(item.name, info.version)
+      if (outcome.status === 'installed') onInstalled()
+      // A no leaves nothing to say.
+      if (outcome.status === 'failed') setError(t.versionInstallFailed(describeError(outcome.error)))
     } finally {
       setIsInstalling(false)
     }
@@ -88,24 +92,13 @@ function VersionRow({ info, item, plugins, onInstalled }: { info: PluginVersionI
         {info.latest && <Badge tone="ok">{t.versionLatest}</Badge>}
         {info.channel === 'beta' && <Badge tone="brand">{t.versionBeta}</Badge>}
         {info.installed && <Badge>{t.versionInstalledBadge}</Badge>}
-        {canInstall && !isConfirming && (
-          <Button variant="secondary" size="sm" className="ml-auto" onClick={() => setIsConfirming(true)}>
-            {t.useVersion(info.version)}
+        {canInstall && (
+          <Button variant="secondary" size="sm" className="ml-auto" disabled={isBusy} onClick={() => void install()}>
+            {isInstalling && !isAsking ? t.installingVersion : t.useVersion(info.version)}
           </Button>
         )}
       </div>
       {info.yanked && <span className="text-[12px] leading-normal text-amber-deep">{t.versionWithdrawn(info.yanked)}</span>}
-      {isConfirming && (
-        <div className="flex flex-wrap items-center gap-2 text-[12px] leading-normal text-body">
-          <span>{item.installed ? t.confirmUseVersion(info.version) : t.installQuestion(`${item.displayName} v${info.version}`)}</span>
-          <Button size="sm" disabled={isInstalling} onClick={() => void install()}>
-            {isInstalling ? t.installingVersion : t.useVersion(info.version)}
-          </Button>
-          <Button variant="ghost" size="sm" disabled={isInstalling} onClick={() => setIsConfirming(false)}>
-            {messages().common.cancel}
-          </Button>
-        </div>
-      )}
       {error && (
         <span role="alert" className="text-[12px] text-danger">
           {error}
@@ -117,7 +110,8 @@ function VersionRow({ info, item, plugins, onInstalled }: { info: PluginVersionI
 
 /**
  * Every version the marketplace has (earlier ones, betas, withdrawn ones), in the plugin page's
- * side column, only when there is more than one. Picking one replaces the installed version.
+ * side column, only when there is more than one. Picking one replaces the installed version, after the person
+ * approves what it asks for beyond the installed one.
  */
 export function PluginVersionsSection({ item, plugins }: { item: PluginListItem; plugins: PluginsState }) {
   const t = messages().plugins

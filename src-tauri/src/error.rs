@@ -68,6 +68,10 @@ pub enum AppError {
     /// the UI language; `message` is the plugin's own English text, shown under it.
     #[error("{message}")]
     PluginStepFailed { kind: String, message: String },
+    /// The verified plugin package asks for more than was approved; nothing was installed.
+    /// `details` holds everything it asks for, so the screen shows the full list and asks again.
+    #[error("{}", .0.message())]
+    PluginAsksForMore(Box<crate::plugins::models::PermissionRefusal>),
     /// Only a released version goes online, and this agent has no release yet.
     #[error("release a checked version of this agent first (Versions > Release); only a release goes online")]
     NeedsRelease,
@@ -224,6 +228,7 @@ impl AppError {
             Self::Stopped => "stopped",
             Self::NeedsNewerApp { .. } => "needs_newer_app",
             Self::PluginStepFailed { .. } => "plugin_step_failed",
+            Self::PluginAsksForMore(_) => "plugin_asks_for_more",
             Self::NeedsRelease => "needs_release",
             Self::OnlineSwitchFailed { .. } => "online_switch_failed",
             Self::CreditRefused(_) => "credit_required",
@@ -248,6 +253,11 @@ impl AppError {
                 "unknownFeature": unknown_feature,
             })),
             Self::PluginStepFailed { kind, .. } => Some(serde_json::json!({ "kind": kind })),
+            Self::PluginAsksForMore(refusal) => Some(serde_json::json!({
+                "plugin": refusal.plugin,
+                "version": refusal.version,
+                "requested": refusal.requested,
+            })),
             Self::OnlineSwitchFailed { release_number, in_use_number } => {
                 Some(serde_json::json!({ "releaseNumber": release_number, "inUseNumber": in_use_number }))
             }

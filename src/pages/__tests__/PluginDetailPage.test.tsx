@@ -300,7 +300,7 @@ describe('PluginDetailPage, an update that asks for more', () => {
   })
 
   it('the backend refuses an update that asks for more than was approved', async () => {
-    await expect(samplePluginsBackend.updatePlugin('google-maps-scraper', { network: true, secrets: false, env: ['GOOGLE_MAPS_LANGUAGE'] })).rejects.toMatchObject({ code: 'invalid_input' })
-    await expect(samplePluginsBackend.updatePlugin('google-maps-scraper')).rejects.toMatchObject({ code: 'invalid_input' })
+    await expect(samplePluginsBackend.updatePlugin('google-maps-scraper', { network: true, secrets: false, env: ['GOOGLE_MAPS_LANGUAGE'] })).rejects.toMatchObject({ code: 'plugin_asks_for_more' })
+    await expect(samplePluginsBackend.updatePlugin('google-maps-scraper')).rejects.toMatchObject({ code: 'plugin_asks_for_more' })
   })
 })

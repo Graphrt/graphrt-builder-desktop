@@ -19,12 +19,20 @@ pub(super) fn sign_with_comment(bytes: &[u8], comment: &str) -> String {
 
 /// The fixture plugin packed with its manifest at `version`.
 fn tarball_at(version: &str) -> Vec<u8> {
+    tarball_asking(version, None)
+}
+
+/// [`tarball_at`] whose manifest asks for `permissions` (the manifest's own form) when given.
+fn tarball_asking(version: &str, permissions: Option<&serde_json::Value>) -> Vec<u8> {
     let files: Vec<(String, Vec<u8>)> = fixture_files()
         .into_iter()
         .map(|(path, bytes)| {
             if path.ends_with("graphrt-plugin.json") {
                 let mut manifest: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
                 manifest["version"] = version.into();
+                if let Some(permissions) = permissions {
+                    manifest["permissions"] = permissions.clone();
+                }
                 (path, serde_json::to_vec(&manifest).unwrap())
             } else {
                 (path, bytes)
@@ -40,11 +48,16 @@ fn tarball_url_at(version: &str) -> String {
 
 /// The fixture plugin's catalog entry at `version`, with the real tarball checksum.
 fn entry(version: &str) -> serde_json::Value {
-    let tarball = tarball_at(version);
+    entry_for(version, &tarball_at(version))
+}
+
+/// The catalog entry of `tarball` at `version`. Its permissions are the fixture's own, whatever
+/// the tarball's manifest asks for.
+fn entry_for(version: &str, tarball: &[u8]) -> serde_json::Value {
     let index: serde_json::Value = serde_json::from_slice(&catalog_json(
         version,
         &tarball_url_at(version),
-        &super::super::archive::sha256_hex(&tarball),
+        &super::super::archive::sha256_hex(tarball),
         tarball.len(),
     ))
     .unwrap();
@@ -112,13 +125,39 @@ fn publish_marketplace_with(
     yanked: &[(&str, &str)],
     deprecated: Option<&str>,
 ) -> Published {
+    publish_marketplace_asking(fixture, versions, seq, yanked, deprecated, &[])
+}
+
+/// What one version's package asks for in its manifest, and what its signed catalog entry says
+/// (`None`: the fixture's own permissions, so the entry leaves the rest out).
+pub(super) struct PackageAsks<'a> {
+    pub version: &'a str,
+    pub manifest: serde_json::Value,
+    pub entry: Option<serde_json::Value>,
+}
+
+/// [`publish_marketplace_with`] where the packages of some versions ask for other permissions.
+pub(super) fn publish_marketplace_asking(
+    fixture: &Fixture,
+    versions: &[&str],
+    seq: u64,
+    yanked: &[(&str, &str)],
+    deprecated: Option<&str>,
+    asking: &[PackageAsks<'_>],
+) -> Published {
     let mut pins = serde_json::Map::new();
     let mut statements = Vec::new();
     for version in versions {
+        let asks = asking.iter().find(|asks| asks.version == *version);
+        let tarball = tarball_asking(version, asks.map(|asks| &asks.manifest));
+        let mut catalog_entry = entry_for(version, &tarball);
+        if let Some(permissions) = asks.and_then(|asks| asks.entry.clone()) {
+            catalog_entry["permissions"] = permissions;
+        }
         let text = format!(
             "{}\n",
             serde_json::json!({"schema": "graphrt.release/1", "kind": "plugin", "name": PLUGIN, "version": version,
-                               "channel": if version.contains('-') { "beta" } else { "stable" }, "published_at": "2026-12-01T00:00:00Z", "entry": entry(version)})
+                               "channel": if version.contains('-') { "beta" } else { "stable" }, "published_at": "2026-12-01T00:00:00Z", "entry": catalog_entry})
         );
         let sha = sha_hex(text.as_bytes());
         let signature =
@@ -128,7 +167,7 @@ fn publish_marketplace_with(
             &format!("{MARKET}/v1/plugins/{PLUGIN}/{version}"),
             serde_json::to_vec(&serde_json::json!({"statement": text, "signature": signature})).unwrap(),
         );
-        fixture.downloader.serve_raw(&tarball_url_at(version), tarball_at(version));
+        fixture.downloader.serve_raw(&tarball_url_at(version), tarball);
         statements.push((text, signature));
     }
     let yanked: serde_json::Map<String, serde_json::Value> =

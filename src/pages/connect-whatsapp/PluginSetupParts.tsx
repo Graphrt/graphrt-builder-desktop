@@ -4,6 +4,7 @@ import { findInventoryDisplayName, type PluginsState } from '@/hooks/usePlugins'
 import { isPluginRuntimeMissing, usePluginRuntime } from '@/hooks/usePluginRuntime'
 import { describeError } from '@/lib/agentDisplay'
 import { describeInstallProgress } from '../plugins/pluginDisplay'
+import { PluginApprovalPrompt } from '../plugins/PluginActions'
 import { PluginPermissionList } from '../plugins/PluginPermissionList'
 import { pluginRuntimeInstallNote } from '../plugins/PluginRuntimeCard'
 import { PluginTrustToggle } from '../plugins/PluginTrustToggle'
@@ -57,6 +58,7 @@ export function PluginInstallStepBody({ plugins, pluginName }: { plugins: Plugin
         )}
       </div>
       <PluginErrorMessage plugins={plugins} pluginName={pluginName} />
+      <PluginApprovalPrompt pluginName={pluginName} plugins={plugins} />
     </>
   )
 }

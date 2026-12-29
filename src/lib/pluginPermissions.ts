@@ -2,8 +2,8 @@ import type { PermissionChanges, PluginPermissions } from '@/api/pluginTypes'
 
 /**
  * What a plugin asks for, compared like the backend does (`PluginPermissions::added_over` in
- * `src-tauri/src/plugins/models.rs`). Only the sample backend and the tests use this: the real
- * comparison is the backend's, which also refuses an install that asks for more than was approved.
+ * `src-tauri/src/plugins/models.rs`). The sample backend uses it, and the approval dialog marks what is new with
+ * it. What gets installed is still decided by the backend, which refuses an install that asks for more than was approved.
  */
 
 function missing(wanted: string[] | undefined, covered: string[] | undefined): string[] {

@@ -50,7 +50,10 @@ async fn an_index_listing_less_than_the_tarball_manifest_is_refused_and_nothing_
     let trust = fixture.service.set_trusted(PLUGIN, true, Some(&shown)).await;
 
     let error = install.unwrap_err();
-    assert!(matches!(&error, AppError::InvalidInput(message) if message.contains("more than you approved")), "{error}");
+    assert!(
+        matches!(&error, AppError::PluginAsksForMore(_)) && error.to_string().contains("more than you approved"),
+        "{error}"
+    );
     assert!(matches!(trust, Err(AppError::NotFound(_))), "nothing was installed to trust");
     assert_nothing_installed(&fixture);
     assert!(trusted_names(&fixture).is_empty());

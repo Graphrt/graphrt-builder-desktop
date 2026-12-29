@@ -106,7 +106,6 @@ export const plugins = defineMessages(
     versionInstalledBadge: 'Installed',
     versionWithdrawn: (reason: string) => `Withdrawn: ${reason}`,
     useVersion: (version: string) => `Use v${version}`,
-    confirmUseVersion: (version: string) => `Install v${version} instead of the installed version?`,
     installingVersion: 'Installing…',
     versionInstallFailed: (reason: string) => `Could not install it. ${reason}`,
     updateNeedsApproval: (version: string) =>
@@ -140,6 +139,18 @@ export const plugins = defineMessages(
     approveUpdateTrust: 'The update will not be trusted until you trust it again.',
     approveUpdateButton: 'Approve and update',
     approveUpdateCancel: 'Not now',
+    approveVersionIntro: (plugin: string, version: string) => `${plugin} v${version} asks for more than the version you have. It is only installed if you say yes.`,
+    approveFirstInstallIntro: (plugin: string, version: string) => `Here is everything ${plugin} v${version} asks for. It is only installed if you say yes.`,
+    approvePackageIntro: (plugin: string, version: string) =>
+      `The package of ${plugin} v${version} asks for more than the catalog listed. Here is everything it asks for. Nothing is installed until you say yes.`,
+    approveEverything: 'What it asks for',
+    approveInstallTitle: (plugin: string, version: string) => `Install ${plugin} v${version}?`,
+    approveSwitchTitle: (version: string, installedVersion: string) => `Use v${version} instead of v${installedVersion}?`,
+    approveSwitchIntro: 'It asks for nothing new.',
+    approveVersionTrust: 'This version will not be trusted until you trust it again.',
+    approveInstallButton: 'Approve and install',
+    errorAsksForMore: (version: string) =>
+      `v${version} asks for more than you approved, so nothing was installed. Open the plugin page and install it there to see everything it asks for.`,
     open: 'Open',
     setUp: 'Set up',
     noStepsListed: 'No steps listed',
@@ -447,7 +458,6 @@ export const plugins = defineMessages(
     versionInstalledBadge: 'Terpasang',
     versionWithdrawn: (reason) => `Ditarik, alasannya ${reason}`,
     useVersion: (version) => `Pakai v${version}`,
-    confirmUseVersion: (version) => `Pasang v${version} menggantikan versi yang terpasang?`,
     installingVersion: 'Memasang…',
     versionInstallFailed: (reason) => `Gagal memasang. ${reason}`,
     updateNeedsApproval: (version) =>
@@ -481,6 +491,18 @@ export const plugins = defineMessages(
     approveUpdateTrust: 'Pembaruan tidak dipercaya sampai kamu mempercayainya lagi.',
     approveUpdateButton: 'Setujui dan perbarui',
     approveUpdateCancel: 'Nanti saja',
+    approveVersionIntro: (plugin, version) => `${plugin} v${version} meminta lebih banyak daripada versi yang kamu punya. Baru dipasang kalau kamu setuju.`,
+    approveFirstInstallIntro: (plugin, version) => `Ini semua yang diminta ${plugin} v${version}. Baru dipasang kalau kamu setuju.`,
+    approvePackageIntro: (plugin, version) =>
+      `Paket ${plugin} v${version} meminta lebih banyak daripada yang tertulis di katalog. Ini semua yang dimintanya. Belum ada yang dipasang sampai kamu setuju.`,
+    approveEverything: 'Yang diminta',
+    approveInstallTitle: (plugin, version) => `Pasang ${plugin} v${version}?`,
+    approveSwitchTitle: (version, installedVersion) => `Pakai v${version} menggantikan v${installedVersion}?`,
+    approveSwitchIntro: 'Versi ini tidak meminta izin baru.',
+    approveVersionTrust: 'Versi ini tidak dipercaya sampai kamu mempercayainya lagi.',
+    approveInstallButton: 'Setujui dan pasang',
+    errorAsksForMore: (version) =>
+      `v${version} meminta lebih banyak daripada yang kamu setujui, jadi belum ada yang dipasang. Buka halaman plugin ini dan pasang dari sana untuk melihat semua yang dimintanya.`,
     open: 'Buka',
     setUp: 'Siapkan',
     noStepsListed: 'Belum ada langkah yang terdaftar',

@@ -103,6 +103,24 @@ describe('ConnectWhatsAppPage', () => {
       fireEvent.click(await screen.findByRole('button', { name: 'Install WhatsApp Cloud API' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('Could not install WhatsApp Cloud API: Checksum mismatch')
     })
+
+    it('asks with everything the package asks for when its catalog entry listed less, then installs', async () => {
+      const install = vi.spyOn(samplePluginsBackend, 'installPlugin')
+      const listCatalog = samplePluginsBackend.listPluginCatalog
+      vi.spyOn(samplePluginsBackend, 'listPluginCatalog').mockImplementation(async (refresh) => {
+        const catalog = await listCatalog(refresh)
+        return { ...catalog, plugins: catalog.plugins.map((entry) => (entry.name === 'whatsapp-api' ? { ...entry, permissions: { network: true, secrets: true, env: [] } } : entry)) }
+      })
+      renderConnectWhatsAppPage()
+      fireEvent.click(screen.getByRole('radio', { name: /WhatsApp Business/ }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Install WhatsApp Cloud API' }))
+
+      const dialog = await screen.findByRole('dialog', { name: /Install WhatsApp Cloud API v/ })
+      expect(dialog).toHaveTextContent('WHATSAPP_PHONE_NUMBER_ID')
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Approve and install' }))
+      expect(await screen.findByRole('checkbox', { name: 'Trust WhatsApp Cloud API' })).toBeInTheDocument()
+      expect(install.mock.calls[1]?.[1]?.env).toContain('WHATSAPP_PHONE_NUMBER_ID')
+    })
   })
 
   describe('Personal WhatsApp (QR)', () => {

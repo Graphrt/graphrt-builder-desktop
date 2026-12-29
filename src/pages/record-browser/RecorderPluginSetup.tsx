@@ -60,11 +60,13 @@ function InstallPanel({ onChanged }: { onChanged: (note?: string) => void }) {
     if (!item) return
     setWorking(true)
     setTrustFailure(null)
+    // Resolves once it is installed, also after the person approved a package that asks for more than the catalog listed.
     const failure = await plugins.install(item.name, permissions, { withPluginRuntime: isPluginRuntimeMissing(pluginRuntime), withBrowser: item.needsBrowser })
     try {
       // An install that failed before the plugin existed has nothing to trust: its own error stays shown below.
-      const isInstalled = (await listInstalledPlugins().catch(() => [])).some((plugin) => plugin.name === item.name)
-      if (isInstalled) await trustIfInstalled(item.name, permissions, onChanged, setTrustFailure, failure)
+      const installedPlugin = (await listInstalledPlugins().catch(() => [])).find((plugin) => plugin.name === item.name)
+      // Trusted with what the installed package asks for: what the person approved, in the card or in the question.
+      if (installedPlugin) await trustIfInstalled(item.name, installedPlugin.permissions, onChanged, setTrustFailure, failure)
     } finally {
       setWorking(false)
     }

@@ -80,15 +80,21 @@ pub async fn list_plugin_versions(state: State<'_, AppState>, name: String) -> A
 }
 
 /// Installs one version from the marketplace (an earlier one or a beta); a withdrawn one is
-/// refused. `permissions` is what the page showed and the user approved.
+/// refused. `permissions` is what the person approved; a package asking for more is refused
+/// with `plugin_asks_for_more` and everything it asks for, so the page can ask again. Without
+/// `permissions` it only looks: the package is downloaded and checked, nothing is installed, and
+/// the answer is always `plugin_asks_for_more` with what it asks for.
 #[crate::host::command]
 pub async fn install_plugin_version(
     state: State<'_, AppState>,
     name: String,
     version: String,
-    permissions: PluginPermissions,
+    permissions: Option<PluginPermissions>,
 ) -> AppResult<InstalledPlugin> {
-    state.plugins.install_version(name.trim(), version.trim(), &permissions).await
+    match permissions {
+        Some(permissions) => state.plugins.install_version(name.trim(), version.trim(), &permissions).await,
+        None => state.plugins.look_at_version(name.trim(), version.trim()).await,
+    }
 }
 
 /// Plugin names matching `query` in the marketplace's order; empty offline (the page then

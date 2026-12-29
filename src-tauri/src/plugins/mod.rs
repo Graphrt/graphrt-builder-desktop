@@ -155,6 +155,17 @@ impl InstallMode {
     fn approved_version(permissions: PluginPermissions, version: &str) -> Self {
         Self { version: Some(version.to_owned()), ..Self::approved(permissions) }
     }
+
+    /// Downloads and checks one marketplace version, then refuses it with what it asks for:
+    /// never installs anything (the first press on the Versions list).
+    fn look_at_version(version: &str) -> Self {
+        let origin = install::PermissionLimitOrigin::OnlyLook;
+        Self {
+            permission_limit: Some(install::PermissionLimit { permissions: PluginPermissions::default(), origin }),
+            reports_progress: true,
+            version: Some(version.to_owned()),
+        }
+    }
 }
 
 /// What [`PluginService::new`] needs.
@@ -945,9 +956,9 @@ impl PluginService {
     ///
     /// # Errors
     /// `NotFound` when the catalog has no such plugin; `InvalidInput` for a
-    /// checksum mismatch, an unsafe archive, a plugin graphrt rejects or one asking
-    /// for more than `approved`; `Internal` for download / I/O errors. Nothing is
-    /// installed on error.
+    /// checksum mismatch, an unsafe archive or a plugin graphrt rejects; `PluginAsksForMore`
+    /// (with everything the package asks for) for one asking for more than `approved`;
+    /// `Internal` for download / I/O errors. Nothing is installed on error.
     pub async fn install(&self, name: &str, approved: &PluginPermissions) -> AppResult<InstalledPlugin> {
         self.install_with(name, &InstallMode::approved(approved.clone())).await
     }
@@ -973,7 +984,8 @@ impl PluginService {
 
     /// Installs (or switches an installed plugin to) one version the marketplace pins: an
     /// earlier one or a beta. A yanked version is refused. Auto-update later only moves it to a
-    /// newer stable version.
+    /// newer stable version. `approved` is the limit as for [`PluginService::install`]: what the
+    /// person saw after [`PluginService::look_at_version`] and agreed to.
     ///
     /// # Errors
     /// `NotFound` when the marketplace is not in use or does not pin it, `InvalidInput` when it
@@ -987,6 +999,17 @@ impl PluginService {
         self.install_with(name, &InstallMode::approved_version(approved.clone(), version)).await
     }
 
+    /// Downloads and checks one marketplace version like [`PluginService::install_version`], then
+    /// answers with everything the verified package asks for. Never installs or changes anything.
+    ///
+    /// # Errors
+    /// Always: `PluginAsksForMore` (reason `OnlyLooked`) with what the package asks for when it
+    /// passed every check; otherwise as [`PluginService::install_version`] (withdrawn, needs a
+    /// newer app, offline...).
+    pub async fn look_at_version(&self, name: &str, version: &str) -> AppResult<InstalledPlugin> {
+        self.install_with(name, &InstallMode::look_at_version(version)).await
+    }
+
     /// Reinstalls an installed plugin from the catalog's current version.
     ///
     /// `approved` is what the person saw and approved on screen (the permissions the update
@@ -995,8 +1018,8 @@ impl PluginService {
     /// installed version is refused too, with the reason, so permissions never widen unseen.
     ///
     /// # Errors
-    /// `NotFound` when it is not installed; `InvalidInput` for an update that asks for more than
-    /// was approved; otherwise as [`PluginService::install`].
+    /// `NotFound` when it is not installed; `PluginAsksForMore` for an update that asks for more
+    /// than was approved; otherwise as [`PluginService::install`].
     pub async fn update(&self, name: &str, approved: Option<&PluginPermissions>) -> AppResult<InstalledPlugin> {
         let installed = self.snapshot().plugin(name).map(|plugin| plugin.permissions.clone());
         let Some(installed) = installed else {

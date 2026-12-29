@@ -37,6 +37,7 @@ mod plugin_prompt;
 pub(crate) mod plugin_search;
 mod plugin_search_quality;
 mod sideload;
+mod version_permissions;
 
 const PLUGIN: &str = "fixture-echo";
 /// Catalog entries of plugins the tests never install.
@@ -719,7 +720,7 @@ async fn an_update_asking_for_more_permissions_drops_trust() {
 
     let refused = fixture.service.update(PLUGIN, None).await.unwrap_err();
     assert!(
-        matches!(&refused, AppError::InvalidInput(message) if message.contains("FIXTURE_ECHO_EXTRA")),
+        matches!(&refused, AppError::PluginAsksForMore(_)) && refused.to_string().contains("FIXTURE_ECHO_EXTRA"),
         "an update that asks for more waits for approval: {refused}"
     );
     assert_eq!(fixture.service.installed(PLUGIN).unwrap().version, "1.0.0");

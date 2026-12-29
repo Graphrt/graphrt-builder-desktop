@@ -18,6 +18,8 @@ let failing: Record<string, string> = {}
 let watchSupport: 'ready' | 'needs_update' | 'unavailable' = 'ready'
 let browserStatus: 'installed' | 'not_installed' = 'installed'
 let catalogEntry: Record<string, unknown> | null
+/** What the package asks for when its catalog entry lists less (null: the entry is right). */
+let packageAsks: { network: boolean; secrets: boolean; env: string[] } | null
 
 const permissions = { network: true, secrets: true, env: ['BROWSER_AUTOMATION_ALLOWED_DOMAINS'] }
 
@@ -82,9 +84,14 @@ vi.mock('@/api/client', async (importOriginal) => {
           return browserStatus
         case 'node_runtime_info':
           return { status: 'installed', version: 'v22', pinnedVersion: '22', path: null, source: 'downloaded', removable: true, downloadable: true, browserStatus, browsersPath: '' }
-        case 'install_plugin':
-          plugin = { name: 'browser-automation', trusted: false, loadError: null, permissions }
+        case 'install_plugin': {
+          const approved = args.permissions as { env: string[] }
+          if (packageAsks && !packageAsks.env.every((setting) => approved.env.includes(setting))) {
+            throw new original.BackendError('plugin_asks_for_more', 'asks for more than you approved', { plugin: 'browser-automation', version: '0.1.0-experimental.4', requested: packageAsks })
+          }
+          plugin = { name: 'browser-automation', trusted: false, loadError: null, permissions: packageAsks ?? permissions }
           return plugin
+        }
         case 'set_plugin_trusted':
           plugin = { ...plugin, trusted: true }
           return plugin
@@ -147,6 +154,7 @@ beforeEach(() => {
     updateNeedsApproval: false,
   }
   loginAnswers = []
+  packageAsks = null
   plugin = { name: 'browser-automation', trusted: true, loadError: null }
   view = recorderView()
 })
@@ -253,6 +261,25 @@ describe('RecordBrowserPage getting the plugin ready', () => {
     const order = calls.map((call) => call.command)
     expect(order.indexOf('install_plugin')).toBeLessThan(order.indexOf('install_plugin_browser'))
     expect(order.indexOf('install_plugin_browser')).toBeLessThan(order.indexOf('set_plugin_trusted'))
+  })
+
+  it('goes on to the wizard after the person approves a package that asks for more than the catalog listed', async () => {
+    plugin = null
+    browserStatus = 'not_installed'
+    packageAsks = { network: true, secrets: true, env: ['BROWSER_AUTOMATION_ALLOWED_DOMAINS', 'BROWSER_AUTOMATION_PROFILE_DIR'] }
+    renderPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Install and turn on' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('BROWSER_AUTOMATION_PROFILE_DIR')
+    expect(called('set_plugin_trusted')).toHaveLength(0)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Approve and install' }))
+
+    expect(await screen.findByRole('textbox', { name: 'Name of the agent' })).toBeInTheDocument()
+    expect(called('install_plugin')[1]?.args).toMatchObject({ permissions: packageAsks })
+    expect(called('install_plugin_browser')).toHaveLength(1)
+    // Turned on with what the person approved in the question, not the shorter catalog list.
+    expect(called('set_plugin_trusted')[0]?.args).toMatchObject({ trusted: true, permissions: packageAsks })
   })
 
   it('keeps the plugin and says why the browser did not download, with a button to try again', async () => {
