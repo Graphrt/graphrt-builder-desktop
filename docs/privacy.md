@@ -153,3 +153,29 @@ After a crash, the next launch shows a small notice with **View** and **Dismiss*
 If you turn on **Help improve graphrt: offer to share crash reports** (off by default),
 the notice also offers **Open a GitHub issue**: it opens a new issue in your browser with
 a title and a short summary filled in, which you can edit before you submit it, or close.
+
+## Report a problem
+
+**Report a problem** sits in the sidebar above Settings, in **Settings > About**, on the
+error screen, on a failed run and in the notice after a crash. The app sends nothing
+itself: it opens one of these and you send the report yourself.
+
+- **Open the report form**: `https://console.graphrt.com/report` in your browser, with
+  the technical data after `#` of the address (the part a browser never sends to a
+  server): the product, the app version, the system, the processor architecture, the
+  screen and, from the crash notice, the crash report's number. The screen is the name
+  of the page (`/agents/:agentId/steps`), never its address, so agent names and ids stay
+  on this computer. The form never fills in its text box from the link. It needs a
+  Graphrt account.
+- **Send by email**: without a Graphrt account, your mail app opens a message to
+  `hello@graphrt.com` with the same lines filled in.
+- **Copy details**: without internet, the same lines and the form's link go to the
+  clipboard.
+- **Open a GitHub issue**: a new public issue with the version, system and screen.
+  Everyone can read it.
+
+The link is built and checked in the app's Rust side: only the report form and the
+support address can be opened, and each value must have the shape the form expects. No
+agent content, prompts, file names, user names, folders, keys, emails, team names or
+error messages go in it. Graphrt Studio opens the same form as Studio, with only the
+screen.

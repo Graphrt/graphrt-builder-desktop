@@ -139,6 +139,9 @@ const screenRoutes = [
   { path: agentRoutePatterns.ownServer, element: <OwnServerPage /> },
 ]
 
+/** The route pattern of every screen, for the test that keeps `screenPatterns` (routes.ts) in step. */
+export const screenRoutePaths: readonly string[] = [...screenRoutes.map((screenRoute) => screenRoute.path), routePaths.screenIndex]
+
 /** `/`: Welcome on first launch (until a choice is made or a model is connected), Home afterwards. */
 function StartRedirect() {
   const [isProviderReady, setIsProviderReady] = useState<boolean | null>(null)

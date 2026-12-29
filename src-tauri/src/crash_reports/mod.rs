@@ -12,10 +12,12 @@
 //! - [`store`]: the folder (at most 50 reports), list / read / export / delete
 //! - [`panic_hook`]: the process-wide hook, chained before the default one
 //! - [`sharing`]: the opt-in, the notice's dismissed marker and the GitHub issue link
+//! - [`problem_report`]: "Report a problem", the link to the report form, the support email or a GitHub issue
 //!
 //! Commands are in [`crate::commands::crash_reports`]; the store is Tauri state.
 
 pub mod panic_hook;
+pub mod problem_report;
 pub mod report;
 pub mod scrub;
 pub mod sharing;

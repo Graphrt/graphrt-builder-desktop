@@ -521,6 +521,8 @@ macro_rules! for_each_command {
             commands::crash_reports::get_crash_report_sharing,
             commands::crash_reports::set_crash_report_sharing,
             commands::crash_reports::open_crash_report_issue,
+            commands::crash_reports::open_problem_report,
+            commands::crash_reports::get_problem_report_details,
             commands::plugin_triggers::list_plugin_triggers,
             commands::plugin_triggers::get_agent_plugin_trigger,
             commands::plugin_triggers::set_agent_plugin_trigger,

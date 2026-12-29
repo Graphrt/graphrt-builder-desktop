@@ -8,6 +8,7 @@ import type { MissedRunPolicy } from '@/api/types'
 import { appearanceKeys, describeRetention, missedRunPolicyLabels, modelFallbackKeys, runHistoryRetentionChoices } from '@/lib/settings'
 import { useLocale, useT } from '@/i18n'
 import { saveLocale } from '@/i18n/persistLocale'
+import { ReportProblem } from '@/components/ReportProblem'
 import type { Locale } from '@/i18n/types'
 import { keepSectionAcrossLanguageSwitch } from './languageSwitch'
 import { describeError } from '@/lib/agentDisplay'
@@ -355,6 +356,7 @@ interface AboutSectionProps {
 /** About group: version, the onboarding tour, helpful links and Developer mode. */
 export function AboutSection({ appInfo, appSettings, updateAppSetting }: AboutSectionProps) {
   const t = useT().settings
+  const reportText = useT().reportProblem
   const versionText = appInfo ? `${t.version(appInfo.version)}${appInfo.updateStatus ? ` · ${appInfo.updateStatus}` : ''}` : t.loadingEllipsis
   return (
     <SettingsGroup headingId="settings-about-heading" title={t.about}>
@@ -369,6 +371,7 @@ export function AboutSection({ appInfo, appSettings, updateAppSetting }: AboutSe
           </Link>
         }
       />
+      <ActionRow title={reportText.aboutTitle} description={reportText.aboutHint} action={<ReportProblem appearance="button" />} />
       <DeveloperModeRow appSettings={appSettings} updateAppSetting={updateAppSetting} />
     </SettingsGroup>
   )

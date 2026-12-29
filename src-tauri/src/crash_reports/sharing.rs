@@ -126,7 +126,7 @@ fn encode_within(text: &str, max_encoded_chars: usize) -> String {
 }
 
 /// RFC 3986 percent-encoding: everything but unreserved characters.
-fn percent_encode(text: &str) -> String {
+pub(crate) fn percent_encode(text: &str) -> String {
     text.bytes()
         .map(|byte| match byte {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => (byte as char).to_string(),
