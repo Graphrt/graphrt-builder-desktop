@@ -53,7 +53,11 @@ export const modelClosing = defineMessages(
     projectWritten: (main: string) => `The switch also writes ${main} in the project folder.`,
     projectKept: (main: string) =>
       `The switch changes the app’s copy only. Change the model in ${main} in the project folder too, or the next change in the folder brings the old model back.`,
-    projectWorkflowFiles: 'The switch does not change the project workflows above. Change the model in each of their files.',
+    projectWorkflowFiles: 'The switch does not change the project workflows above. Change the model in each of their files, then press Reload from folder.',
+    projectWorkflowFilesNoSwitch: 'Change the model in the files of the workflows above, then press Reload from folder.',
+    projectMainClosing: (main: string) =>
+      `${main} in the project folder still uses the old model, and the next change in the folder brings it back. Change the model there, then press Reload from folder.`,
+    fineTunedLost: (model: string, replacement: string) => `${model} is a model trained on your own data. ${replacement} does not have that training.`,
     projectConfigModel: (model: string) => `graphrt.yaml in the project folder sets ${model} for every AI step. Change that line, it wins over the workflow files.`,
     projectCopy: 'The app keeps a copy of this project. Change the model in the project’s files and import it again.',
     helperUses: (models: string) => `uses ${models}, which its vendor is shutting down or already shut down. Open it and switch its steps there.`,
@@ -139,7 +143,11 @@ export const modelClosing = defineMessages(
     projectWritten: (main) => `Tombol ganti juga menulis ${main} di folder proyek.`,
     projectKept: (main) =>
       `Tombol ganti hanya mengubah salinan di aplikasi. Ganti juga modelnya di ${main} di folder proyek, kalau tidak, perubahan berikutnya di folder itu mengembalikan model lama.`,
-    projectWorkflowFiles: 'Tombol ganti tidak mengubah workflow proyek di atas. Ganti modelnya di masing-masing file workflow itu.',
+    projectWorkflowFiles: 'Tombol ganti tidak mengubah workflow proyek di atas. Ganti modelnya di masing-masing file workflow itu, lalu tekan Muat ulang dari folder.',
+    projectWorkflowFilesNoSwitch: 'Ganti modelnya di file workflow di atas, lalu tekan Muat ulang dari folder.',
+    projectMainClosing: (main) =>
+      `${main} di folder proyek masih memakai model lama, dan perubahan berikutnya di folder itu mengembalikannya. Ganti modelnya di sana, lalu tekan Muat ulang dari folder.`,
+    fineTunedLost: (model, replacement) => `${model} adalah model yang dilatih dengan data kamu sendiri. ${replacement} tidak punya pelatihan itu.`,
     projectConfigModel: (model) => `graphrt.yaml di folder proyek mengatur ${model} untuk semua langkah AI. Ganti baris itu, karena baris itu mengalahkan file workflow.`,
     projectCopy: 'Aplikasi menyimpan salinan proyek ini. Ganti modelnya di file proyek, lalu impor lagi.',
     helperUses: (models) => `memakai ${models}, yang akan atau sudah ditutup vendornya. Buka agent itu dan ganti langkahnya di sana.`,

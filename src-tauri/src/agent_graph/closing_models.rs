@@ -177,7 +177,7 @@ pub fn closing_default(choice: &crate::credentials::ModelChoice, today: NaiveDat
 /// `flow_yaml` with every listed model (closed or still closing on `today`) moved to its replacement, in every
 /// place a step names one, and each moved model fitted to what it takes ([`super::model_fit`]: a refused
 /// temperature is left out, an extractor on a model without forced tools reads text...). Only the places that were
-/// moved are fitted. Returns the document and what changed, `None` when the agent names no listed model.
+/// moved are fitted. Returns the document, what changed and the moves it made, `None` when the agent names no listed model.
 ///
 /// Two cases are said and not changed. A step whose prompt ends with an assistant message stays on its model when
 /// the replacement refuses that (`Fix::EndsWithAssistant`): only the person can rewrite the prompt. A step with an
@@ -186,11 +186,12 @@ pub fn closing_default(choice: &crate::credentials::ModelChoice, today: NaiveDat
 ///
 /// # Errors
 /// `Workflow` when the document cannot be read or written.
-pub fn replace_closing_models(flow_yaml: &str, today: NaiveDate) -> AppResult<Option<(String, Vec<FitChange>)>> {
+pub fn replace_closing_models(flow_yaml: &str, today: NaiveDate) -> AppResult<Option<Replaced>> {
     let base = EditableDocument::parse(flow_yaml)?;
     let mut workflow = base.workflow.clone();
     let mut changes = Vec::new();
-    let mut changed = false;
+    let mut listed = false;
+    let mut moves: Vec<String> = Vec::new();
     for node in &mut workflow.graph.nodes {
         let mut moved: Vec<(ModelPlace, String, String, String)> = Vec::new();
         let mut config = Json::Object(std::mem::take(&mut node.config));
@@ -207,7 +208,7 @@ pub fn replace_closing_models(flow_yaml: &str, today: NaiveDate) -> AppResult<Op
         if moved.is_empty() {
             continue;
         }
-        changed = true;
+        listed = true;
         let places: Vec<ModelPlace> = moved.iter().map(|(place, ..)| *place).collect();
         let mut fitted = node.clone();
         let mut node_changes = super::model_fit::fit_node(&mut fitted, &places);
@@ -230,13 +231,29 @@ pub fn replace_closing_models(flow_yaml: &str, today: NaiveDate) -> AppResult<Op
                 node_changes.push(change_of(node, provider, new, Fix::ThinkingCountsInMaxTokens { max_tokens }));
             }
         }
+        let kept = node_changes.iter().any(|change| change.fix == Fix::EndsWithAssistant);
+        for (place, _, old, new) in &moved {
+            let step = format!("{old} to {new}");
+            if !(kept && *place == ModelPlace::Step) && !moves.contains(&step) {
+                moves.push(step);
+            }
+        }
         *node = fitted;
         changes.extend(node_changes);
     }
-    if !changed {
+    if !listed {
         return Ok(None);
     }
-    Ok(Some((base.to_yaml(&workflow)?, changes)))
+    Ok(Some(Replaced { flow_yaml: base.to_yaml(&workflow)?, changes, moves }))
+}
+
+/// What [`replace_closing_models`] did.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replaced {
+    pub flow_yaml: String,
+    pub changes: Vec<FitChange>,
+    /// The models really moved (`old to new`, each once); empty when every listed step stays on its model.
+    pub moves: Vec<String>,
 }
 
 fn change_of(node: &NodeDoc, provider: &str, model: &str, fix: Fix) -> FitChange {

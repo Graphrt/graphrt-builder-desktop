@@ -87,7 +87,8 @@ fn every_place_a_listed_model_is_named_is_found_with_its_date_replacement_and_pr
 
 #[test]
 fn one_change_moves_every_listed_model_and_leaves_azure_and_graphrt_credit_alone() {
-    let (changed, _) = replace_closing_models(EVERY_KIND, day("2027-01-13")).unwrap().expect("something to change");
+    let changed =
+        replace_closing_models(EVERY_KIND, day("2027-01-13")).unwrap().expect("something to change").flow_yaml;
     crate::flow::compile_flow(&changed).expect("still a valid agent");
     assert!(closing_models(&changed, day("2027-02-26")).unwrap().is_empty(), "{changed}");
     let document: Json = serde_saphyr::from_str(&changed).unwrap();
@@ -127,6 +128,7 @@ graph:
       type: llm
       title: Start the answer
       model: { provider: anthropic, name: claude-opus-4-5, completion_params: { temperature: 0.2 } }
+      memory: { window: { enabled: false } }
       prompt_template:
         - { role: user, text: "{{#start.q#}}" }
         - { role: assistant, text: "Answer:" }
@@ -147,7 +149,10 @@ graph:
 
 #[test]
 fn switching_claude_drops_what_the_new_model_refuses_and_says_so() {
-    let (changed, changes) = replace_closing_models(OPUS_4_5, day("2027-01-13")).unwrap().expect("listed");
+    let Replaced { flow_yaml: changed, changes, moves } =
+        replace_closing_models(OPUS_4_5, day("2027-01-13")).unwrap().expect("listed");
+    // The step left on its model is not a move; the dated name is the one that moved.
+    assert_eq!(moves, ["claude-opus-4-5-20251101 to claude-opus-5-5", "claude-opus-4-5 to claude-opus-5-5"]);
     crate::flow::compile_flow(&changed).expect("still a valid agent");
     let document: Json = serde_saphyr::from_str(&changed).unwrap();
     let node =
@@ -181,6 +186,12 @@ fn switching_claude_drops_what_the_new_model_refuses_and_says_so() {
         left[0].steps,
         [ClosingStep { id: "lead".into(), title: Some("Start the answer".into()), place: ModelPlace::Step }]
     );
+    // A document whose only listed step stays: nothing moves.
+    let only_kept = OPUS_4_5.replace("claude-opus-4-5-20251101", "claude-opus-5-5").replace(
+        "      model: { provider: anthropic, name: claude-opus-4-5 }\n      query",
+        "      model: { provider: anthropic, name: claude-opus-5-5 }\n      query",
+    );
+    assert!(replace_closing_models(&only_kept, day("2027-01-13")).unwrap().expect("listed").moves.is_empty());
     // The dated name's price is the price of its model.
     let found = closing_models(OPUS_4_5, day("2027-01-13")).unwrap();
     assert_eq!(found[0].closing.model, "claude-opus-4-5-20251101");

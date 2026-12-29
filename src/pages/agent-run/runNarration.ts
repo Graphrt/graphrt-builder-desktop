@@ -1,5 +1,5 @@
 import type { GraphrtEvent, RunEventRecord } from '@/api/types'
-import { pluginNameFromNodeType, readClosedModel, type ClosedModelFailure } from '@/lib/errorHelp'
+import { explainClosedModel, pluginNameFromNodeType, readClosedModel, type ClosedModelFailure } from '@/lib/errorHelp'
 import { describeChosenAction, readChosenActionId, readPauseActionTitles } from './approvalAnswers'
 import { humanizeRunError } from './runErrorText'
 import { isHelperFrame } from './runAbilityEvents'
@@ -66,7 +66,7 @@ interface NarrationState {
   /** The name of a helper agent, `null` when unknown. */
   nameOfHelper: (agentId: string) => string | null
   /** Helper line key → the closed model its own step failed on (the line of the helper says so). */
-  helperClosedModels: Map<string, ClosedModelFailure>
+  helperClosedModels: Map<string, { closedModel: ClosedModelFailure; error: string }>
 }
 
 function setLine(state: NarrationState, key: string, text: string, changes: Partial<NarrationLine> = {}): void {
@@ -192,7 +192,12 @@ function handleAbilityProgress(state: NarrationState, record: RunEventRecord, fr
     const workflow = isProjectWorkflow(state, agentId)
     if (name === 'subagent_finished') setLine(state, key, workflow ? t.workflowDone(agentId) : t.helperDone(helperName), { tone: 'ok' })
     else if (name === 'subagent_failed') {
-      setLine(state, key, workflow ? t.workflowFailed(agentId) : t.helperFailed(helperName), { tone: 'danger', closedModel: state.helperClosedModels.get(key) ?? null })
+      const closed = state.helperClosedModels.get(key)
+      const text = workflow ? t.workflowFailed(agentId) : t.helperFailed(helperName)
+      // A helper's model that was shut down: which one, since when, and the helper to open, at the helper's line.
+      const headline = closed ? explainClosedModel(closed.closedModel).headline : ''
+      if (closed) setLine(state, key, `${text}. ${headline}`, { tone: 'danger', rawError: closed.error || headline, errorType: 'model_closed', closedModel: closed.closedModel })
+      else setLine(state, key, text, { tone: 'danger' })
     }
     else if (name === 'subagent_paused') setLine(state, key, workflow ? t.workflowWaiting(agentId) : t.helperWaiting(helperName), { tone: 'amber' })
     return true
@@ -235,7 +240,7 @@ function handleHelperStart(state: NarrationState, record: RunEventRecord, frame:
   const parentFrame = frame.slice(0, frame.indexOf(segment)).replace(/\/$/, '')
   const key = `helper:${parentFrame}|${segment}`
   const closedModel = record.event.type === 'node_failed' ? readClosedModel(record.event.closed_model) : null
-  if (closedModel) state.helperClosedModels.set(key, closedModel)
+  if (closedModel) state.helperClosedModels.set(key, { closedModel, error: readString(record.event, 'error') ?? '' })
   if (state.lines.has(key) || record.event.type !== 'node_started') return
   const agentId = segment.slice(segment.indexOf('.') + 1, segment.lastIndexOf('['))
   const t = messages().abilities

@@ -173,9 +173,6 @@ pub(super) fn build_engine_recorded(
     Ok(Engine::new(Arc::new(graph)).with_services(services).with_limits(limits))
 }
 
-/// `InvalidInput` naming the first lookup that only runs without asking once its
-/// host is trusted, while it is not (the builder may save such a lookup after
-/// proposing "Trust <host> for lookups"; the host may also have been removed since).
 /// `flow_yaml` and the workflows of the helper agents it may ask, theirs too, each once.
 fn flows_with_helpers(db: &Database, flow_yaml: &str) -> Vec<String> {
     let mut flows = vec![flow_yaml.to_owned()];
@@ -195,6 +192,9 @@ fn flows_with_helpers(db: &Database, flow_yaml: &str) -> Vec<String> {
     flows
 }
 
+/// `InvalidInput` naming the first lookup that only runs without asking once its
+/// host is trusted, while it is not (the builder may save such a lookup after
+/// proposing "Trust <host> for lookups"; the host may also have been removed since).
 fn ensure_lookups_trusted(graph: &graphrt_core::Graph, trusted_hosts: &TrustedHosts) -> AppResult<()> {
     let untrusted_lookup = flow::unapproved_steps(graph, trusted_hosts)
         .into_iter()

@@ -289,8 +289,9 @@ pub(crate) fn fake_openai_refusal(body: &Json) -> Option<String> {
         }
         _ => return None,
     };
-    // The reasoning guide names sampling with reasoning for gpt-5.4, the GPT-6 guide for GPT-6.
-    let sampling_refused = base.starts_with("gpt-5.4") || base.starts_with("gpt-6");
+    // The reasoning guide names sampling with reasoning for gpt-5.4 (and its page for gpt-5.4-mini), the GPT-6 guide
+    // for GPT-6. No page says it for gpt-5.4-nano, gpt-5.5 or gpt-5.6, so neither the rules nor this server claim it.
+    let sampling_refused = matches!(base.as_str(), "gpt-5.4" | "gpt-5.4-mini") || base.starts_with("gpt-6");
     let effort = body["reasoning_effort"].as_str().unwrap_or(default_effort);
     if effort == "minimal" {
         return Some(format!(

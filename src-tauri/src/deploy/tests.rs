@@ -3744,4 +3744,16 @@ fn the_check_names_the_settings_the_online_copy_fits() {
     let item = report.items.iter().find(|item| item.id == "model:settings").expect("the fitted settings are named");
     assert!(item.detail.contains("Answer (claude-opus-5-5): temperature is left out."), "{}", item.detail);
     assert_eq!(agent.flow_yaml, flow, "the saved agent keeps what was written");
+
+    // A backup is never changed: the check says what it does not take.
+    let backup = FLOW.replace(
+        "model: { provider: openai, name: gpt-4o-mini }",
+        "model: { provider: openai, name: gpt-5.4-mini, completion_params: { temperature: 0.3 }, fallbacks: [ { provider: anthropic, name: claude-haiku-5-5 } ] }",
+    );
+    let (_, changes) = crate::agent_graph::model_fit::fit_document(&backup);
+    let lines: Vec<String> = changes.iter().map(|change| compatibility::describe_fit_change(None, change)).collect();
+    assert_eq!(
+        lines,
+        ["Answer: the backup model claude-haiku-5-5 does not take temperature, so online it may refuse the call."]
+    );
 }

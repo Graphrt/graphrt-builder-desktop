@@ -1494,7 +1494,8 @@ mod tests {
         let registry = build_model_registry(&store, &db).unwrap();
         for provider in ["openai", "anthropic"] {
             let model = registry.get(provider).unwrap();
-            assert!(format!("{model:?}").starts_with("RuleFittedModel"), "{provider}");
+            let shown = format!("{model:?}");
+            assert!(shown.starts_with(&format!("RuleFittedModel {{ provider: \"{provider}\"")), "{provider}");
         }
     }
 

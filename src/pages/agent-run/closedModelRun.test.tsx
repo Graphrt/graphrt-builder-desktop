@@ -5,6 +5,7 @@ import { setLocale } from '@/i18n'
 import { buildRunNarration } from './runNarration'
 import { collectNodeTracks } from './runNodeTracks'
 import type { RunStepTemplate } from './runProgress'
+import { RunNarrationFeed } from './RunNarrationFeed'
 import { ErrorExplanation } from './StepDetails'
 
 const closedModel = { provider: 'openai', model: 'gpt-4o-mini', closes: '2027-01-14', replacement: 'gpt-5.4-mini' }
@@ -54,7 +55,14 @@ describe('the run story of a step whose model was shut down', () => {
       record(4, { type: 'node_failed', node_id: 'write', frame: 'ask.pricing[0]', error, error_type: 'model_closed', closed_model: helper, handled: false }),
       record(5, { type: 'node_progress', node_id: 'ask', frame: '', name: 'subagent_failed', data: { workflow: 'pricing', index: 0 } }),
     ]
-    const line = buildRunNarration(lead, helperRun, (id) => (id === 'pricing' ? 'Pricing' : null)).find((one) => one.text === 'Pricing could not help')
-    expect(line?.closedModel).toEqual(helper)
+    const lines = buildRunNarration(lead, helperRun, (id) => (id === 'pricing' ? 'Pricing' : null))
+    const { unmount } = render(<RunNarrationFeed lines={lines} placeholder="" onOpenApproval={() => undefined} />)
+    expect(screen.getByText('Pricing could not help. OpenAI shut down gpt-4o-mini on 14 January 2027')).toBeInTheDocument()
+    expect(screen.getByText(/Open the agent Pricing and switch its steps to gpt-5\.4-mini with one click, then run it again\./)).toBeInTheDocument()
+    unmount()
+    setLocale('id')
+    render(<RunNarrationFeed lines={buildRunNarration(lead, helperRun, (id) => (id === 'pricing' ? 'Pricing' : null))} placeholder="" onOpenApproval={() => undefined} />)
+    expect(screen.getByText(/OpenAI sudah menutup gpt-4o-mini pada 14 Januari 2027/)).toBeInTheDocument()
+    expect(screen.getByText(/Buka agent Pricing, ganti langkahnya ke gpt-5\.4-mini/)).toBeInTheDocument()
   })
 })

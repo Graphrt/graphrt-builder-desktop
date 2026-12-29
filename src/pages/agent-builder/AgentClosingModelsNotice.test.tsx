@@ -115,7 +115,8 @@ describe('the note of an agent on a closing model', () => {
     expect(await screen.findByText('A model this agent uses was shut down')).toBeInTheDocument()
     expect(screen.getByText('In the project workflow store-total')).toBeInTheDocument()
     expect(screen.getByText(/OpenAI shut down gpt-4o-mini on 14 January 2027\. The steps that use it stop with an error \(Add it up\)\. The app suggests gpt-5\.4-mini\./)).toBeInTheDocument()
-    expect(screen.getByText('The switch does not change the project workflows above. Change the model in each of their files.')).toBeInTheDocument()
+    expect(screen.getByText('Change the model in the files of the workflows above, then press Reload from folder.')).toBeInTheDocument()
+    expect(screen.queryByText(/The switch/)).not.toBeInTheDocument()
     expect(screen.getByText('graphrt.yaml in the project folder sets openai/gpt-4o-mini for every AI step. Change that line, it wins over the workflow files.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Pricing' })).toHaveAttribute('href', '/agents/pricing/steps')
     expect(screen.getByText(/This agent is online and carries its helpers/)).toBeInTheDocument()
@@ -130,6 +131,10 @@ describe('the note of an agent on a closing model', () => {
     ])
     setHostKindForTests(null)
     expect(projectSentences(answer({ project: { ...project, writesFolder: true } }))).toEqual(['The switch also writes workflows/shop.yaml in the project folder.'])
+    // After the switch, or a folder the app could not write: the main file is still named.
+    expect(projectSentences(answer({ models: [], project: { ...project, mainFileClosing: true } }))).toEqual([
+      'workflows/shop.yaml in the project folder still uses the old model, and the next change in the folder brings it back. Change the model there, then press Reload from folder.',
+    ])
   })
 
   it('shows a refused switch in the dialog and opens clean the next time', async () => {
@@ -150,5 +155,41 @@ describe('the note of an agent on a closing model', () => {
     renderNotice({ isOnline: true, onlineVersion: agent.currentVersion - 1 })
     expect(await screen.findByText(`The online copy still runs version ${agent.currentVersion - 1}, which uses gpt-4o-mini.`)).toBeInTheDocument()
     expect(screen.getByText('A model this agent uses was shut down')).toBeInTheDocument()
+  })
+
+  it('says why a step stays on its model, offers no switch that moves nothing, and names a fine-tuned model', async () => {
+    const kept = { ...change({ fix: 'endsWithAssistant' }), stepId: 'lead', stepTitle: 'Start the answer' }
+    vi.spyOn(lifecycle, 'listClosingModels').mockResolvedValue(answer({ settingChanges: [kept], canSwitch: false }))
+    const { unmount } = render(
+      <MemoryRouter>
+        <AgentClosingModelsNotice agent={readStoredAgent('maps-leads')} isOnline={false} />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/Start the answer stays on its model\. Its prompt ends with an Assistant message/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Switch to the suggested models' })).not.toBeInTheDocument()
+    unmount()
+    vi.spyOn(lifecycle, 'listClosingModels').mockResolvedValue(answer({ models: [{ ...mixed, model: 'ft:gpt-4o-mini-2024-07-18:acme::abc' }] }))
+    renderNotice()
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to the suggested models' }))
+    expect(await screen.findByRole('dialog')).toHaveTextContent('ft:gpt-4o-mini-2024-07-18:acme::abc is a model trained on your own data. gpt-5.4-mini does not have that training.')
+  })
+
+  it('names a step that stops only once, and says shut down only when a model really was', async () => {
+    const both = { ...mixed, steps: [{ id: 'write', title: 'Answer', place: 'step' as const }, { id: 'write', title: 'Answer', place: 'memory' as const }] }
+    const redirected = { ...mixed, provider: 'gemini', model: 'gemini-2.5-flash', answeredBy: 'gemini-3.5-flash-lite', replacement: 'gemini-3.5-flash-lite' }
+    vi.spyOn(lifecycle, 'listClosingModels').mockResolvedValue(answer({ models: [{ ...both, closed: false }, redirected] }))
+    renderNotice()
+    expect(await screen.findByText('A model this agent uses is being shut down')).toBeInTheDocument()
+    expect(screen.getByText(/From that day the steps that use it stop with an error \(Answer\)\. The app suggests/)).toBeInTheDocument()
+    expect(screen.queryByText(/memory of Answer/)).not.toBeInTheDocument()
+  })
+
+  it('always says Switched after the switch, also for an online agent', async () => {
+    vi.spyOn(lifecycle, 'listClosingModels').mockResolvedValueOnce(answer()).mockResolvedValue(answer({ models: [] , helpers: [{ agentId: 'pricing', name: 'Pricing', models: [mixed] }] }))
+    vi.spyOn(lifecycle, 'replaceClosingModels').mockResolvedValue(readStoredAgent('maps-leads'))
+    renderNotice({ isOnline: true })
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to the suggested models' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Switch to the suggested models' }))
+    expect(await screen.findByText(/Switched\. The old version is in the version history\./)).toBeInTheDocument()
   })
 })

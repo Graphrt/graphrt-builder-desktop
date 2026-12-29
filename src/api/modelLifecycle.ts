@@ -79,6 +79,8 @@ export interface ProjectFiles {
   mainFile: string
   /** `graphrt.yaml` sets this closing model (`provider/name`) for every AI step. */
   configModel: string | null
+  /** The main file in the folder still names a listed model (absent in answers of older backends). */
+  mainFileClosing?: boolean
 }
 
 /** A helper agent this agent asks that uses listed models. */
@@ -96,6 +98,8 @@ export interface AgentClosingModels {
   /** For an imported project. Absent in answers of older backends. */
   project?: ProjectFiles | null
   helpers?: HelperClosing[]
+  /** The switch would move at least one model; false when every listed step stays on its model. */
+  canSwitch?: boolean
 }
 
 /** The saved default model when it is on the list, else null. */

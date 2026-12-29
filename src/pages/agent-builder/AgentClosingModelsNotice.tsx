@@ -30,8 +30,11 @@ export function describeClosingLine(model: ClosingModel): string {
   if (model.answeredBy && model.closed) return t.agentLineAnswered(model.model, vendor, day, stepNames(model.steps), model.answeredBy)
   const line = model.closed ? t.agentLineClosed(model.model, vendor, day) : t.agentLineCloses(model.model, vendor, day)
   const effects = t.effects[model.closed ? 'after' : 'before']
-  const places = [...new Set(model.steps.map((step) => step.place))]
-  return [line, ...places.map((place) => effects[place]?.(stepNames(model.steps.filter((step) => step.place === place))))].filter(Boolean).join(' ')
+  // A step that stops is not also one that goes on: it is named under its own model only.
+  const stopping = new Set(model.steps.filter((step) => step.place === 'step').map((step) => step.id))
+  const steps = model.steps.filter((step) => step.place === 'step' || step.place === 'backup' || !stopping.has(step.id))
+  const places = [...new Set(steps.map((step) => step.place))]
+  return [line, ...places.map((place) => effects[place]?.(stepNames(steps.filter((step) => step.place === place))))].filter(Boolean).join(' ')
 }
 
 /** One listed model: what happens where, the suggestion and both prices. */
@@ -53,8 +56,11 @@ export function projectSentences(closing: AgentClosingModels): string[] {
   if (!project) return []
   if (getHost().kind === 'web') return [t.projectCopy]
   const sentences: string[] = []
-  if (closing.models.length > 0) sentences.push(project.writesFolder ? t.projectWritten(project.mainFile) : t.projectKept(project.mainFile))
-  if (closing.projectWorkflows.length > 0) sentences.push(t.projectWorkflowFiles)
+  const hasSwitch = closing.models.length > 0 && closing.canSwitch !== false
+  if (hasSwitch) sentences.push(project.writesFolder ? t.projectWritten(project.mainFile) : t.projectKept(project.mainFile))
+  // After the switch, or when the app could not write the folder: the main file still names the old model.
+  else if (project.mainFileClosing && !project.configModel) sentences.push(t.projectMainClosing(project.mainFile))
+  if (closing.projectWorkflows.length > 0) sentences.push(hasSwitch ? t.projectWorkflowFiles : t.projectWorkflowFilesNoSwitch)
   if (project.configModel) sentences.push(t.projectConfigModel(project.configModel))
   return sentences
 }
@@ -69,7 +75,8 @@ export function describeSettingChange(change: SettingChange): string {
   const name = change.stepTitle ?? change.stepId
   const place = t.places[change.place]
   const step = place && change.place !== 'backup' ? t.stepWithPlace(name, place) : name
-  if (change.place === 'backup') return getHost().kind === 'web' ? t.backupChangeWeb(step, change.model) : t.backupChange(step, change.model)
+  // Nothing on this computer rewrites a prompt that ends with an Assistant message, so that backup gets the plain text.
+  if (change.place === 'backup') return getHost().kind === 'web' || change.fix.fix === 'endsWithAssistant' ? t.backupChangeWeb(step, change.model) : t.backupChange(step, change.model)
   const fix = change.fix
   switch (fix.fix) {
     case 'removeSampling':
@@ -205,13 +212,25 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
   )
   const everyModel = [...models, ...projectWorkflows.flatMap((workflow) => workflow.models), ...helpers.flatMap((helper) => helper.models), ...onlineModels]
   const answeredOnly = everyModel.length > 0 && everyModel.every((model) => model.closed && model.answeredBy === model.replacement)
-  const title = answeredOnly ? t.agentTitleAnswered : everyModel.some((model) => model.closed) ? t.agentTitleAfter : t.agentTitleBefore
+  const title = answeredOnly ? t.agentTitleAnswered : everyModel.some((model) => model.closed && !model.answeredBy) ? t.agentTitleAfter : t.agentTitleBefore
+  const mainFileClosing = Boolean(closing.project?.mainFileClosing)
+  // Why a step stays on its model (its prompt ends with an Assistant message), in the note too.
+  const keptLines = describeSettingChanges(closing.settingChanges.filter((change) => change.fix.fix === 'endsWithAssistant'))
+  const switchedLine = hasSwitched && (
+    <span className="leading-normal text-body">
+      {t.switched}{' '}
+      <Link to={agentPath('versionHistory', agent.id)} className="text-[13px] font-medium">
+        {t.versionHistory}
+      </Link>
+    </span>
+  )
 
   if (models.length === 0) {
-    if (!hasSwitched && everyModel.length === 0) return null
+    if (!hasSwitched && everyModel.length === 0 && !mainFileClosing) return null
     return (
-      <ClosingNoticeBox title={hasSwitched && everyModel.length === 0 ? t.switched : title}>
-        {hasSwitched && (
+      <ClosingNoticeBox title={everyModel.length === 0 && !mainFileClosing ? t.switched : title}>
+        {everyModel.length > 0 || mainFileClosing ? switchedLine : null}
+        {everyModel.length === 0 && hasSwitched && (
           <Link to={agentPath('versionHistory', agent.id)} className="text-[13px] font-medium">
             {t.versionHistory}
           </Link>
@@ -248,16 +267,24 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
   )
   return (
     <ClosingNoticeBox title={title}>
+      {switchedLine}
       <ul className="m-0 flex list-none flex-col gap-3 p-0">
         {models.map((model) => (
           <ClosingModelLine key={`${model.provider}/${model.model}`} model={model} />
         ))}
       </ul>
+      {keptLines.map((line) => (
+        <span key={line} className="leading-normal text-body">
+          {line}
+        </span>
+      ))}
       {extraLines}
-      {isOnline && <OnlineNext agent={agent} onlineHasChanges={onlineHasChanges} isSwitched={false} />}
-      <Button size="sm" variant="primary" onClick={() => { setSwitchError(null); setIsAsking(true) }} disabled={!canChange || isSwitching} title={canChange ? undefined : (reason ?? undefined)}>
-        {t.switchAll}
-      </Button>
+      {isOnline && <OnlineNext agent={agent} onlineHasChanges={onlineHasChanges} isSwitched={hasSwitched} />}
+      {closing.canSwitch !== false && (
+        <Button size="sm" variant="primary" onClick={() => { setSwitchError(null); setIsAsking(true) }} disabled={!canChange || isSwitching} title={canChange ? undefined : (reason ?? undefined)}>
+          {t.switchAll}
+        </Button>
+      )}
       {switchError && !isAsking && (
         <p role="alert" className="m-0 text-[13px] text-danger">
           {switchError}
@@ -276,6 +303,13 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
           {models.map((model) => (
             <ClosingModelPrices key={`${model.provider}/${model.model}`} closing={model} />
           ))}
+          {models
+            .filter((model) => model.model.startsWith('ft:'))
+            .map((model) => (
+              <p key={model.model} className="m-0">
+                {t.fineTunedLost(model.model, model.replacement)}
+              </p>
+            ))}
           {changes.length > 0 && (
             <div className="flex flex-col gap-1">
               <span className="font-medium">{t.changesTitle}</span>

@@ -592,6 +592,19 @@ pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::mo
         None => step.to_owned(),
     };
     let model = &change.model;
+    // A backup is never changed: say what it does not take, not what is done.
+    if change.place == ModelPlace::Backup {
+        let refused = match &change.fix {
+            Fix::RemoveSampling { setting } => setting.clone(),
+            Fix::RemoveThinkingBudget => "a fixed thinking budget".to_owned(),
+            Fix::RemoveThinkingOff => "thinking turned off".to_owned(),
+            Fix::NoForcedTool => "a forced tool call".to_owned(),
+            Fix::SetEffort { .. } | Fix::RemoveEffort { .. } => "the step's reasoning level".to_owned(),
+            Fix::EndsWithAssistant => "a prompt that ends with an Assistant message".to_owned(),
+            Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
+        };
+        return format!("{step}: the backup model {model} does not take {refused}, so online it may refuse the call.");
+    }
     let what = match &change.fix {
         Fix::RemoveSampling { setting } => format!("{setting} is left out"),
         Fix::RemoveThinkingBudget => "the thinking budget is left out".to_owned(),
@@ -608,14 +621,9 @@ pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::mo
         Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
     };
     match change.place {
-        ModelPlace::Backup => {
-            format!(
-                "{step}: the backup model {model} refuses what the step sends, online it is sent as it is ({what})."
-            )
-        }
         ModelPlace::Memory => format!("{step}, memory model {model}: {what}."),
         ModelPlace::Summary => format!("{step}, summary model {model}: {what}."),
-        ModelPlace::Step => format!("{step} ({model}): {what}."),
+        ModelPlace::Step | ModelPlace::Backup => format!("{step} ({model}): {what}."),
     }
 }
 
@@ -629,7 +637,7 @@ fn settings_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
     Some(CompatibilityItem {
         id: "model:settings".into(),
         level: CompatibilityLevel::Info,
-        title: "Some step settings go online changed, so their models take them".into(),
+        title: "Some step settings go online changed, or a model there may refuse them".into(),
         detail: lines.join(" "),
         fix: None,
         fix_label: None,

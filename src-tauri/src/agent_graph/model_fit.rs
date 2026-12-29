@@ -71,12 +71,10 @@ fn sends_tools(kind: &str, config: &Map<String, Json>, extractor_forces: bool) -
     }
 }
 
-/// The prompt ends with an assistant message (a prefill): graphrt sends the template as it is when the step has no
-/// conversation memory.
+/// The prompt ends with an assistant message (a prefill). Conversation memory is not counted: graphrt adds a user
+/// message after it only in some chatbot runs, so such a step is always named.
 fn ends_with_assistant(kind: &str, config: &Map<String, Json>) -> bool {
-    let has_memory = !matches!(config.get("memory"), None | Some(Json::Null));
     kind == "llm"
-        && !has_memory
         && config
             .get("prompt_template")
             .and_then(Json::as_array)

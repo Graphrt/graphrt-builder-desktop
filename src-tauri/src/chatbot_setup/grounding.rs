@@ -174,13 +174,23 @@ fn refuses_temperature(model: Option<&Json>) -> bool {
         return false;
     };
     let Some(rule) = crate::model_lifecycle::rule_for(&provider, &name) else { return false };
+    use crate::model_rules::{EffortKey, Fix, Settings};
     let params = model.and_then(|model| model.get("completion_params"));
-    let settings = crate::model_rules::Settings {
-        temperature: true,
-        reasoning_effort: text(params.and_then(|params| params.get("reasoning_effort"))),
-        effort: text(params.and_then(|params| params.get("effort"))),
-        ..crate::model_rules::Settings::default()
+    let own = |key: &str| params.and_then(|params| params.get(key));
+    // The check asks with the step's settings as the online copy fits them (a temperature there asks for none).
+    let mut reasoning_effort = text(own("reasoning_effort"));
+    let fitted = Settings {
+        temperature: own("temperature").is_some(),
+        reasoning_effort: reasoning_effort.clone(),
+        effort: text(own("effort")),
+        ..Settings::default()
     };
+    for fix in crate::model_rules::decide(rule, &fitted) {
+        if let Fix::SetEffort { key: EffortKey::ReasoningEffort, to, .. } = fix {
+            reasoning_effort = Some(to);
+        }
+    }
+    let settings = Settings { temperature: true, reasoning_effort, effort: text(own("effort")), ..Settings::default() };
     // Any change means the call as graphrt sends it is refused: the temperature itself, or the reasoning the
     // model does by default.
     !crate::model_rules::decide(rule, &settings).is_empty()
@@ -460,6 +470,8 @@ graph:
         for (model, online) in [
             ("provider: anthropic, name: claude-opus-5-5 }", "off"),
             ("provider: openai, name: gpt-6-luna }", "off"),
+            // With a temperature the online copy asks gpt-6-luna for no reasoning: the check's call goes too.
+            ("provider: openai, name: gpt-6-luna, completion_params: { temperature: 0.3 } }", "model"),
             ("provider: openai, name: gpt-5.4-mini }", "model"),
         ] {
             let flow = FLOW

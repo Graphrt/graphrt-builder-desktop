@@ -496,9 +496,12 @@ async fn a_closed_model_in_a_project_workflow_is_explained_up_to_the_run() {
 }
 
 /// The one-click switch on an imported project writes the main workflow file when the person lets the app write the
-/// folder, as Restore does. Otherwise the note names the file the person has to change.
+/// folder, as Restore does: a later change of a linked file then keeps the switch. Otherwise the note keeps naming the
+/// main file until it changes, because the next change in the folder brings its model back.
 #[tokio::test]
 async fn the_switch_writes_the_project_folder_when_the_app_may() {
+    const MAIN: &str = "version: \"1\"\nname: shop\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - { id: write, type: llm, model: { provider: openai, name: gpt-4o-mini }, prompt_template: [ { role: user, text: Hi } ] }\n    - { id: ask, type: workflow, workflow: answer }\n    - { id: end, type: end, outputs: [] }\n  edges:\n    - { source: start, target: write }\n    - { source: write, target: ask }\n    - { source: ask, target: end }\n";
+    const LINKED: &str = "version: \"1\"\nname: answer\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - { id: write, type: llm, model: { provider: openai, name: gpt-4o-mini }, prompt_template: [ { role: user, text: Hi } ] }\n    - { id: end, type: end, outputs: [] }\n  edges:\n    - { source: start, target: write }\n    - { source: write, target: end }\n";
     let server = fake_openai(before_the_day()).await;
     let harness = harness_on(&server, before_the_day);
     let plugins = crate::plugins::tests::Fixture::new();
@@ -506,7 +509,8 @@ async fn the_switch_writes_the_project_folder_when_the_app_may() {
     for (folder, allowed) in [("kept", false), ("written", true)] {
         let project = home.path().join(folder);
         std::fs::create_dir_all(project.join("workflows")).unwrap();
-        std::fs::write(project.join("workflows/shop.yaml"), answer_flow("gpt-4o-mini")).unwrap();
+        std::fs::write(project.join("workflows/shop.yaml"), MAIN).unwrap();
+        std::fs::write(project.join("workflows/answer.yaml"), LINKED).unwrap();
         let agent = crate::projects::import(
             &project.to_string_lossy(),
             "workflows/shop.yaml",
@@ -522,6 +526,14 @@ async fn the_switch_writes_the_project_folder_when_the_app_may() {
         crate::commands::cost::replace_closing_models_on(&harness.db, &agent.id, before_the_day()).unwrap();
         let file = std::fs::read_to_string(project.join("workflows/shop.yaml")).unwrap();
         assert_eq!(file.contains("gpt-5.4-mini"), allowed, "{folder}: {file}");
+        // After the switch the note still names the main file while it names the old model.
+        let note = crate::commands::cost::closing_models_of(&harness.db, &agent.id, None, before_the_day()).unwrap();
+        assert!(note.models.is_empty());
+        assert_eq!(note.project.expect("an imported project").main_file_closing, !allowed, "{folder}");
+        // The person changes the linked file as the note says; the next run reads the folder.
+        std::fs::write(project.join("workflows/answer.yaml"), LINKED.replace("gpt-4o-mini", "gpt-5.4-mini")).unwrap();
+        let (read, _) = crate::projects::prepare_run(&harness.db, harness.db.get_agent(&agent.id).unwrap()).unwrap();
+        assert_eq!(read.flow_yaml.contains("gpt-5.4-mini"), allowed, "{folder}: {}", read.flow_yaml);
     }
 }
 
