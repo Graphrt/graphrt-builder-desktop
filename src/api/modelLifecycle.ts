@@ -55,6 +55,10 @@ export type SettingFix =
   | { fix: 'thinkingCountsInMaxTokens'; max_tokens: number }
   /** Thinking is turned off. `tools`: because the step sends tools; else the old model was the new one without thinking. */
   | { fix: 'turnThinkingOff'; tools: boolean }
+  /** The model takes no JSON schema: this computer asks for JSON with the schema in the prompt, an online copy cannot. */
+  | { fix: 'jsonSchemaAsJsonObject' }
+  /** A backup moved from the model's mode without thinking now thinks (only said). */
+  | { fix: 'backupThinks' }
 
 /** A setting the switch changes because the new model refuses it, one a backup model refuses, or one it only says. */
 export interface SettingChange {

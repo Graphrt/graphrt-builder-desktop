@@ -27,6 +27,10 @@ fn before_the_day() -> NaiveDate {
     day("2026-07-23")
 }
 
+/// What the fake thinks, in tokens, before it answers: thinking counts in `max_tokens` (DeepSeek's default limit is
+/// 8K without and 64K with thinking), so under a smaller limit the answer is empty with finish reason `length`.
+const THINKING_TOKENS: u64 = 500;
+
 /// The fake's answer. `status`: what it answers a retired name with (DeepSeek's error codes page has 400 and 422
 /// for a request it refuses). `reply`: its text. A request with tools and no tool result yet gets a call of the
 /// first tool.
@@ -40,10 +44,13 @@ fn deepseek(status: u16, reply: &str, request: &FakeRequest) -> FakeResponse {
     let tools = body["tools"].as_array().cloned().unwrap_or_default();
     let answered = body["messages"].as_array().is_some_and(|messages| messages.iter().any(|m| m["role"] == "tool"));
     let mut deltas = Vec::new();
-    if fake_deepseek_thinks(&body) {
+    let thinks = fake_deepseek_thinks(&body);
+    if thinks {
         deltas.push(json!({"role": "assistant", "reasoning_content": "Let me think."}));
     }
+    let spent = thinks && body["max_tokens"].as_u64().is_some_and(|limit| limit < THINKING_TOKENS);
     let finish = match tools.first() {
+        _ if spent => "length",
         Some(tool) if !answered => {
             deltas.push(json!({"role": "assistant", "tool_calls": [{
                 "index": 0, "id": "call_1", "type": "function",
@@ -159,6 +166,104 @@ async fn a_deepseek_key_alone_builds_and_runs_an_agent() {
     wait_for_status(&here.sink, &run.id, RunStatus::Succeeded).await;
     let step = bodies(&server).last().cloned().unwrap();
     assert!(fake_deepseek_thinks(&step), "the agent's own step thinks as DeepSeek does by default: {step}");
+    assert!(step.get("max_tokens").is_none(), "the builder's example sets no limit: {step}");
+    let result = here.db.get_run(&run.id).unwrap().outputs.unwrap()["result"].clone();
+    assert!(result.as_str().is_some_and(|text| text.contains("answers a question")), "{result}");
+
+    // The limit the example used to show: the thinking spends it and the answer is empty.
+    let capped = create_agent(&here.db, &flow.replace("{ temperature: 0.2 }", "{ temperature: 0.2, max_tokens: 400 }"));
+    let run = here.runs.start_run(&capped.id, RunTrigger::Manual, json!({"question": "Where?"})).await.unwrap();
+    wait_for_status(&here.sink, &run.id, RunStatus::Succeeded).await;
+    assert_eq!(here.db.get_run(&run.id).unwrap().outputs.unwrap()["result"], "");
+}
+
+/// A step whose answer has fields (`structured_output`), on deepseek-flash.
+const STRUCTURED: &str = r#"version: "1"
+name: city
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: message, type: paragraph, required: true } ] }
+    - id: pick
+      type: llm
+      title: Pick the city
+      model: { provider: deepseek, name: deepseek-flash }
+      prompt_template:
+        - { role: user, text: "Which city? {{#start.message#}}" }
+      structured_output:
+        schema:
+          type: object
+          required: [city]
+          properties:
+            city: { type: string }
+    - { id: end, type: end, outputs: [ { variable: city, value_selector: [pick, structured_output, city] } ] }
+  edges:
+    - { source: start, target: pick }
+    - { source: pick, target: end }
+"#;
+
+#[tokio::test]
+async fn a_structured_answer_runs_here_as_json_object_and_the_online_check_says_it_fails_there() {
+    let server = fake_deepseek(400, "{\"city\": \"Bandung\"}").await;
+    let here = harness(&server, true, after_the_day);
+    let agent = create_agent(&here.db, STRUCTURED);
+    let run = here.runs.start_run(&agent.id, RunTrigger::Manual, json!({"message": "Ship to Bandung"})).await.unwrap();
+    wait_for_status(&here.sink, &run.id, RunStatus::Succeeded).await;
+    assert_eq!(here.db.get_run(&run.id).unwrap().outputs.unwrap()["city"], "Bandung");
+    let sent = bodies(&server).last().cloned().unwrap();
+    assert_eq!(sent["response_format"], json!({"type": "json_object"}));
+    let last = sent["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
+    assert!(
+        last.starts_with("Which city? Ship to Bandung") && last.contains("JSON") && last.contains("\"city\""),
+        "{last}"
+    );
+
+    // Online the schema goes as it is, and DeepSeek refuses it; the check before it goes online says so.
+    let (copy, changes) = crate::agent_graph::model_fit::fit_document(STRUCTURED);
+    assert_eq!(copy, STRUCTURED, "nothing in a saved step can fit it");
+    assert_eq!(changes.len(), 1, "{changes:?}");
+    let line = crate::deploy::compatibility::describe_fit_change(None, &changes[0]);
+    assert!(
+        line.starts_with("Pick the city: deepseek-flash takes no JSON schema") && line.contains("fails online"),
+        "{line}"
+    );
+    let online = harness(&server, false, after_the_day);
+    let agent = create_agent(&online.db, STRUCTURED);
+    let run =
+        online.runs.start_run(&agent.id, RunTrigger::Manual, json!({"message": "Ship to Bandung"})).await.unwrap();
+    wait_for_status(&online.sink, &run.id, RunStatus::Failed).await;
+    let failed = failed_events(&online.db, &run.id);
+    assert!(failed.iter().any(|event| event["error"].as_str().is_some_and(|error| error.contains("response_format"))));
+}
+
+/// graphrt's reply check asks the reply's model in `14 * sentences + 16` tokens (30 for one sentence): with the
+/// overlay's thinking off it answers, with thinking on the fake spends them and answers nothing.
+#[tokio::test]
+async fn the_reply_check_of_a_deepseek_chatbot_gets_an_answer_within_its_small_limit() {
+    let server = fake_deepseek(400, "1. [1] ALL").await;
+    let model = deepseek_model(&server, true);
+    let reply_step = "version: \"1\"\nname: bot\ngraph:\n  nodes:\n    - { id: start, type: start, variables: [ { variable: message, type: paragraph, required: true } ] }\n    - { id: write, type: llm, model: { provider: deepseek, name: deepseek-flash }, prompt_template: [ { role: user, text: \"{{#start.message#}}\" } ] }\n    - { id: reply, type: answer, answer: \"{{#write.text#}}\" }\n    - { id: end, type: end, outputs: [] }\n  edges:\n    - { source: start, target: write }\n    - { source: write, target: reply }\n    - { source: reply, target: end }\n";
+    let mut workflow = graphrt_core::Workflow::parse(reply_step).unwrap();
+    assert_eq!(crate::chatbot_setup::grounding::ground_replies(&mut workflow, "sys"), ["write"]);
+    let overlaid: Json = serde_json::from_str(&workflow.to_json().unwrap()).unwrap();
+    let write =
+        overlaid["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == "write").unwrap().clone();
+    assert_eq!(write["grounding"]["confirm"], "model");
+    let confirm = |params: &Json| {
+        let mut request =
+            graphrt_llm::ChatRequest::new("deepseek-flash", vec![graphrt_llm::Message::user("Which fact says it?")])
+                .with_max_tokens(30);
+        for (key, value) in params.as_object().into_iter().flatten() {
+            request.extra.insert(key.clone(), value.clone());
+        }
+        request
+    };
+    let checked =
+        graphrt_llm::collect(model.chat(confirm(&write["model"]["completion_params"])).await.unwrap(), |_| {})
+            .await
+            .unwrap();
+    assert_eq!(checked.text, "1. [1] ALL");
+    let thinking = graphrt_llm::collect(model.chat(confirm(&json!({}))).await.unwrap(), |_| {}).await.unwrap();
+    assert_eq!(thinking.text, "", "without the overlay the thinking spends the 30 tokens");
 }
 
 /// A lead whose agent step has a helper agent as its tool, both on `model`.

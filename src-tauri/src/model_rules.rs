@@ -24,7 +24,9 @@
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use graphrt_llm::{ChatModel, ChatRequest, ChatStream, LlmError, Role, ToolChoice};
+use graphrt_llm::{
+    ChatModel, ChatRequest, ChatStream, ContentPart, LlmError, Message, ResponseFormat, Role, ToolChoice,
+};
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
@@ -65,6 +67,8 @@ pub struct Settings {
     pub sends_tools: bool,
     /// The messages end with an assistant message (a prefill).
     pub ends_with_assistant: bool,
+    /// The call asks for an answer of a JSON schema (`response_format` `json_schema`, a step's `structured_output`).
+    pub json_schema: bool,
 }
 
 /// One change a rule asks for.
@@ -94,12 +98,25 @@ pub enum Fix {
     /// sends tools, which the model takes here only without thinking; else the one-click switch keeps a step that
     /// moves from the model's mode without thinking (`deepseek-chat`) as it was.
     TurnThinkingOff { tools: bool },
+    /// The model takes no JSON schema as `response_format`: on this computer the request asks for `json_object` and
+    /// the schema goes into the prompt (the runtime still checks the answer against the schema). A saved step cannot
+    /// be changed for it, so the switch and the online check only say it.
+    JsonSchemaAsJsonObject,
+    /// Only said, by the one-click switch: a backup moved from the model's mode without thinking now thinks, and a
+    /// backup has no settings of its own to turn it off.
+    BackupThinks,
 }
 
 impl Fix {
     /// Whether applying it changes a setting (the last two are only said).
     pub fn changes_a_setting(&self) -> bool {
-        !matches!(self, Self::EndsWithAssistant | Self::ThinkingCountsInMaxTokens { .. })
+        !matches!(
+            self,
+            Self::EndsWithAssistant
+                | Self::ThinkingCountsInMaxTokens { .. }
+                | Self::JsonSchemaAsJsonObject
+                | Self::BackupThinks
+        )
     }
 }
 
@@ -130,6 +147,9 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
     let mut sends_tools = settings.sends_tools;
     if settings.forced_tool && rule.refuses_forced_tool {
         fixes.push(Fix::NoForcedTool);
+    }
+    if settings.json_schema && rule.refuses_json_schema {
+        fixes.push(Fix::JsonSchemaAsJsonObject);
     }
     if sends_tools && rule.tools_need_thinking_off && !thinking_is_off(settings) {
         fixes.push(Fix::TurnThinkingOff { tools: true });
@@ -226,6 +246,7 @@ pub fn request_settings(request: &ChatRequest) -> Settings {
         effort: request.effort.clone(),
         sends_tools: !request.tools.is_empty(),
         ends_with_assistant: request.messages.last().is_some_and(|message| message.role == Role::Assistant),
+        json_schema: matches!(request.response_format, Some(ResponseFormat::JsonSchema { .. })),
     }
 }
 
@@ -241,6 +262,10 @@ pub fn is_thinking_off(value: &Json) -> bool {
 
 /// `request` as `provider` takes it on its model (see the module documentation).
 pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
+    // `thinking` is no OpenAI field (it comes from a DeepSeek step's settings, sent on to an OpenAI backup).
+    if provider == "openai" {
+        request.extra.remove("thinking");
+    }
     let Some(rule) = model_lifecycle::rule_for(provider, &request.model) else { return request };
     for fix in decide(rule, &request_settings(&request)) {
         match fix {
@@ -256,7 +281,8 @@ pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
             }
             Fix::NoForcedTool => request.tool_choice = Some(ToolChoice::Auto),
             // The vendor answers it: nothing here may rewrite what the person asked the model.
-            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
+            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } | Fix::BackupThinks => {}
+            Fix::JsonSchemaAsJsonObject => as_json_object(&mut request),
             Fix::SetEffort { key: EffortKey::ReasoningEffort, to, .. } => {
                 request.extra.insert("reasoning_effort".into(), json!(to));
             }
@@ -273,6 +299,24 @@ pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
         }
     }
     request
+}
+
+/// `request` asking for `json_object` instead of its JSON schema, with the schema in its last user message (the note of
+/// the brief check's trial run, `brief_check.yaml` `run_model_json_note`).
+fn as_json_object(request: &mut ChatRequest) {
+    let Some(ResponseFormat::JsonSchema { schema, .. }) = request.response_format.take() else { return };
+    request.response_format = Some(ResponseFormat::JsonObject);
+    let note = crate::agent_builder::brief_check::run::json_note(&schema);
+    let last_user_text = request.messages.last_mut().filter(|message| message.role == Role::User).and_then(|message| {
+        message.content.iter_mut().rev().find_map(|part| match part {
+            ContentPart::Text { text } => Some(text),
+            _ => None,
+        })
+    });
+    match last_user_text {
+        Some(text) => *text = format!("{}\n\n{note}", text.trim_end()),
+        None => request.messages.push(Message::user(note)),
+    }
 }
 
 /// The completion parameter that turns thinking off for the app's own requests on `provider/model`, when its rule
@@ -405,8 +449,12 @@ pub(crate) fn fake_deepseek_refusal(body: &Json) -> Option<(u16, Json)> {
             json!({"error": {"message": message, "type": "invalid_request_error", "param": null, "code": "invalid_request_error"}}),
         ))
     };
-    if !["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"].contains(&model) {
+    if !["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"].contains(&model) {
         return refused(400, "Model Not Exist");
+    }
+    // create-chat-completion: response_format type must be one of text or json_object.
+    if body["response_format"]["type"].as_str().is_some_and(|kind| !["text", "json_object"].contains(&kind)) {
+        return refused(400, "This response_format type is unavailable now");
     }
     if !fake_deepseek_thinks(body) {
         return None;

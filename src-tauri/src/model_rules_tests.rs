@@ -210,3 +210,30 @@ fn the_fake_deepseek_refuses_what_deepseek_pages_say() {
     assert!(fake_deepseek_refusal(&off).is_none());
     assert!(fake_deepseek_refusal(&json!({"model": "deepseek-flash", "temperature": 0.2})).is_none());
 }
+
+#[test]
+fn deepseek_gets_json_object_with_the_schema_in_the_prompt_and_openai_never_gets_thinking() {
+    let schema = json!({"type": "object", "properties": {"city": {"type": "string"}}});
+    let asked = request("deepseek-v4-flash-vision-exp").with_response_format(ResponseFormat::JsonSchema {
+        name: "structured_output".into(),
+        schema: schema.clone(),
+        strict: false,
+    });
+    let sent = fit_request("deepseek", asked);
+    assert_eq!(sent.response_format, Some(ResponseFormat::JsonObject));
+    let text = sent.messages.last().unwrap().text();
+    assert!(text.starts_with("Hi\n\n") && text.contains("JSON") && text.contains("\"city\""), "{text}");
+    assert_eq!(sent.messages.len(), 1, "the note goes into the last user message");
+    // Other providers keep their schema.
+    let openai = request("gpt-5.4-mini").with_response_format(ResponseFormat::JsonSchema {
+        name: "s".into(),
+        schema,
+        strict: false,
+    });
+    assert!(matches!(fit_request("openai", openai).response_format, Some(ResponseFormat::JsonSchema { .. })));
+    // A DeepSeek step's `thinking` sent on to an OpenAI backup is left out, for any OpenAI model.
+    for model in ["gpt-5.4-mini", "gpt-4.1-nano", "my-fine-tune"] {
+        let backup = request(model).with_extra("thinking", json!({"type": "disabled"}));
+        assert!(fit_request("openai", backup).extra.get("thinking").is_none(), "{model}");
+    }
+}

@@ -339,3 +339,42 @@ fn a_backup_that_refuses_the_prompt_does_not_hide_the_step_own_move() {
     assert_eq!(lead, [(&ModelPlace::Backup, &Fix::EndsWithAssistant)]);
     assert!(replaced.flow_yaml.contains("name: gpt-5.4-mini"), "{}", replaced.flow_yaml);
 }
+
+#[test]
+fn a_deepseek_chat_backup_is_said_to_think_and_an_openai_backup_of_a_step_with_thinking_is_named() {
+    // An OpenAI step with deepseek-chat as backup: the backup now thinks, and only that can be said.
+    let backup = DEEPSEEK_OLD.replace(
+        "model: { provider: deepseek, name: deepseek-chat, completion_params: { temperature: 0.2, max_tokens: 300 } }",
+        "model: { provider: openai, name: gpt-5.4-mini, completion_params: { max_tokens: 300 }, fallbacks: [ { provider: deepseek, name: deepseek-chat } ] }",
+    );
+    let replaced = replace_closing_models(&backup, day("2026-12-29")).unwrap().expect("listed");
+    let write: Vec<(&ModelPlace, &str, &Fix)> = replaced
+        .changes
+        .iter()
+        .filter(|change| change.step_id == "write")
+        .map(|change| (&change.place, change.model.as_str(), &change.fix))
+        .collect();
+    assert_eq!(write, [(&ModelPlace::Backup, "deepseek-flash", &Fix::BackupThinks)]);
+    // A deepseek-chat step with an Azure OpenAI backup: the step gets thinking off, which the backup does not know.
+    let azure = DEEPSEEK_OLD.replace(
+        "completion_params: { temperature: 0.2, max_tokens: 300 } }",
+        "completion_params: { temperature: 0.2, max_tokens: 300 }, fallbacks: [ { provider: azure-openai, name: my-gpt } ] }",
+    );
+    let replaced = replace_closing_models(&azure, day("2026-12-29")).unwrap().expect("listed");
+    let write: Vec<(&ModelPlace, &str, &Fix)> = replaced
+        .changes
+        .iter()
+        .filter(|change| change.step_id == "write")
+        .map(|change| (&change.place, change.model.as_str(), &change.fix))
+        .collect();
+    assert_eq!(
+        write,
+        [
+            (&ModelPlace::Step, "deepseek-flash", &Fix::TurnThinkingOff { tools: false }),
+            (&ModelPlace::Backup, "my-gpt", &Fix::RemoveThinkingOff),
+        ]
+    );
+    // The online check names it too.
+    let (_, online) = super::super::model_fit::fit_document(&replaced.flow_yaml);
+    assert!(online.iter().any(|change| change.place == ModelPlace::Backup && change.model == "my-gpt"), "{online:?}");
+}

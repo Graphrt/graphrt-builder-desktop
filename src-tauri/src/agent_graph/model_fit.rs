@@ -103,7 +103,18 @@ fn settings_of(place: ModelPlace, kind: &str, config: &Map<String, Json>, params
         effort: text(params.get("effort")),
         sends_tools: own && sends_tools(kind, config, extractor_forces),
         ends_with_assistant: own && ends_with_assistant(kind, config),
+        json_schema: own && asks_for_schema(kind, config),
     }
+}
+
+/// An `llm` step with a `structured_output` schema: graphrt asks its model with a JSON schema as `response_format`.
+fn asks_for_schema(kind: &str, config: &Map<String, Json>) -> bool {
+    let off = |value: Option<&Json>| value.and_then(Json::as_bool) == Some(false);
+    let Some(output) = config.get("structured_output") else { return false };
+    kind == "llm"
+        && !off(config.get("structured_output_enabled"))
+        && !off(output.get("enabled"))
+        && output.get("schema").is_some_and(Json::is_object)
 }
 
 /// `fixes` without those that would change a setting given as a template: it is filled in per run, and the
@@ -148,7 +159,10 @@ fn apply(model: &mut Map<String, Json>, fixes: &[Fix]) -> bool {
                 params.remove("reasoning_effort");
                 params.remove("effort");
             }
-            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
+            Fix::EndsWithAssistant
+            | Fix::ThinkingCountsInMaxTokens { .. }
+            | Fix::JsonSchemaAsJsonObject
+            | Fix::BackupThinks => {}
         }
     }
     if !params.is_empty() {
@@ -182,7 +196,11 @@ fn after(mut settings: Settings, fixes: &[Fix], kind: &str, config: &Map<String,
                 settings.reasoning_effort = None;
                 settings.effort = None;
             }
-            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
+            // A saved step keeps its schema: the backups get it too.
+            Fix::EndsWithAssistant
+            | Fix::ThinkingCountsInMaxTokens { .. }
+            | Fix::JsonSchemaAsJsonObject
+            | Fix::BackupThinks => {}
         }
     }
     settings
@@ -237,6 +255,39 @@ fn fit_step_model(node: &mut NodeDoc, places: &[ModelPlace], changes: &mut Vec<F
             changes.push(change(ModelPlace::Backup, &backup_provider, &backup_name, fix));
         }
     }
+    if places.contains(&ModelPlace::Backup) {
+        for found in backups_refusing_thinking(node) {
+            if !changes.contains(&found) {
+                changes.push(found);
+            }
+        }
+    }
+}
+
+/// The OpenAI and Azure OpenAI backups of a step whose settings carry `thinking` (a DeepSeek step with thinking off):
+/// graphrt sends the setting on to a backup of the same API, and neither knows it. This computer leaves it out for
+/// OpenAI (`model_rules::fit_request`); Azure OpenAI and an online copy send it.
+pub(crate) fn backups_refusing_thinking(node: &NodeDoc) -> Vec<FitChange> {
+    let Some(Json::Object(model)) = node.config.get("model") else { return Vec::new() };
+    if text(model.get("provider")).as_deref() != Some("deepseek") || !params_of(model).contains_key("thinking") {
+        return Vec::new();
+    }
+    model
+        .get("fallbacks")
+        .and_then(Json::as_array)
+        .map(|list| list.iter().filter_map(Json::as_object).filter_map(named).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(provider, _)| provider == "openai" || provider == "azure-openai")
+        .map(|(provider, name)| FitChange {
+            step_id: node.id.clone(),
+            step_title: node.title.clone(),
+            place: ModelPlace::Backup,
+            provider,
+            model: name,
+            fix: Fix::RemoveThinkingOff,
+        })
+        .collect()
 }
 
 /// The models of a step's memory and summaries, at the paths graphrt reads them from.

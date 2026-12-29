@@ -144,12 +144,14 @@
     },
     {
       "provider": "deepseek",
-      "names": ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"],
+      "names": ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"],
       "thinksByDefault": true,
+      "refusesJsonSchema": true,
       "toolsNeedThinkingOff": true,
       "appRequestsWithoutThinking": true,
       "sources": [
-        "https://api-docs.deepseek.com/quick_start/pricing: deepseek-flash and deepseek-v4-pro support both non-thinking and thinking (default) modes. deepseek-v4-flash is still accepted and served by the Flash model",
+        "https://api-docs.deepseek.com/quick_start/pricing: deepseek-flash and deepseek-v4-pro support both non-thinking and thinking (default) modes. The legacy names deepseek-v4-flash and deepseek-v4-flash-vision-exp are still accepted and served by the Flash model",
+        "https://api-docs.deepseek.com/api/create-chat-completion: response_format type must be one of text or json_object, so a JSON schema goes as json_object with the schema in the prompt",
         "https://api-docs.deepseek.com/guides/thinking_mode: thinking mode is enabled by default, with the default effort being high. In thinking mode temperature, presence_penalty and frequency_penalty have no effect and no error",
         "https://api-docs.deepseek.com/guides/thinking_mode: for requests carrying the tools parameter, the reasoning_content must be fully passed back in all subsequent requests, else the API returns a 400 error. graphrt v2.1.1 (d2592a7) does not send reasoning_content back, so a request with tools goes with thinking off",
         "https://api-docs.deepseek.com/guides/thinking_mode: tool_choice required or a named function are not supported in thinking mode, the API returns a 400 error",

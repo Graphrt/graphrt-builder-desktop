@@ -602,7 +602,8 @@ pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::mo
             Fix::SetEffort { .. } | Fix::RemoveEffort { .. } => "the step's reasoning level".to_owned(),
             Fix::EndsWithAssistant => "a prompt that ends with an Assistant message".to_owned(),
             Fix::TurnThinkingOff { .. } => "tools while it thinks".to_owned(),
-            Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
+            Fix::JsonSchemaAsJsonObject => "a structured answer with a JSON schema".to_owned(),
+            Fix::ThinkingCountsInMaxTokens { .. } | Fix::BackupThinks => return String::new(),
         };
         return format!("{step}: the backup model {model} does not take {refused}, so online it may refuse the call.");
     }
@@ -614,13 +615,19 @@ pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::mo
         Fix::SetEffort { to, .. } => format!("the reasoning level is set to {to}"),
         Fix::RemoveEffort { from, .. } => format!("the reasoning level {from} is left out"),
         Fix::TurnThinkingOff { .. } => "thinking is turned off".to_owned(),
+        Fix::JsonSchemaAsJsonObject => {
+            return format!(
+                "{step}: {model} takes no JSON schema for a structured answer, so this step fails online. On this \
+                 computer the app asks for JSON with the schema in the prompt."
+            )
+        }
         Fix::EndsWithAssistant => {
             return format!(
                 "{step}: {model} refuses a prompt that ends with an Assistant message, so this step fails online. \
                  End the prompt with a User message."
             )
         }
-        Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
+        Fix::ThinkingCountsInMaxTokens { .. } | Fix::BackupThinks => return String::new(),
     };
     match change.place {
         ModelPlace::Memory => format!("{step}, memory model {model}: {what}."),

@@ -68,6 +68,8 @@ pub struct ModelRule {
     /// The app's own requests (the builder, the checks, the judges) ask without thinking: they were written for a
     /// model that did not think, and the thinking would count in their small output limits.
     pub app_requests_without_thinking: bool,
+    /// `response_format` takes no JSON schema, only `json_object`: the schema goes into the prompt.
+    pub refuses_json_schema: bool,
     /// The vendor pages the rule was read from.
     sources: Vec<String>,
 }

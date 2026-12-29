@@ -238,9 +238,19 @@ pub fn replace_closing_models(flow_yaml: &str, today: NaiveDate) -> AppResult<Op
             node_changes.insert(0, change_of(node, ModelPlace::Step, &own.provider, &own.new, Fix::EndsWithAssistant));
         }
         for moved in moved.iter().filter(|moved| moved.thinking_off && !(kept && moved.place == ModelPlace::Step)) {
-            if turn_thinking_off(&mut fitted, moved.place) {
+            if moved.place == ModelPlace::Backup {
+                // A backup has no settings of its own: it thinks, unless the step's settings say otherwise.
+                if !sets_thinking(&fitted) {
+                    node_changes.push(change_of(&fitted, moved.place, &moved.provider, &moved.new, Fix::BackupThinks));
+                }
+            } else if turn_thinking_off(&mut fitted, moved.place) {
                 let fix = Fix::TurnThinkingOff { tools: false };
                 node_changes.push(change_of(&fitted, moved.place, &moved.provider, &moved.new, fix));
+            }
+        }
+        for found in super::model_fit::backups_refusing_thinking(&fitted) {
+            if !node_changes.contains(&found) {
+                node_changes.push(found);
             }
         }
         if let (false, Some(own)) = (kept, own) {
@@ -292,6 +302,15 @@ fn change_of(node: &NodeDoc, place: ModelPlace, provider: &str, model: &str, fix
         model: model.to_owned(),
         fix,
     }
+}
+
+/// The step's own settings set thinking or a reasoning level, which its backups get too.
+fn sets_thinking(node: &NodeDoc) -> bool {
+    node.config
+        .get("model")
+        .and_then(|model| model.get("completion_params"))
+        .and_then(Json::as_object)
+        .is_some_and(|params| ["thinking", "reasoning_effort", "effort"].iter().any(|key| params.contains_key(*key)))
 }
 
 /// Writes `thinking: {type: disabled}` into the settings of the model at `place` (a step's own, its memory's or its
