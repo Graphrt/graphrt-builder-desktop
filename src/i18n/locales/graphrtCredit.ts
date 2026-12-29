@@ -58,7 +58,7 @@ export const graphrtCredit = defineMessages(
     topUpAmountLabel: 'Amount (Rp)',
     topUpQuickAmounts: 'Quick amounts',
     topUpMinimum: (minimum: string) => `The smallest top up is ${minimum}.`,
-    topUpFeeNote: (amount: string) => `Credit that arrives ${amount}. With QRIS you pay exactly ${amount}. With virtual account and e-wallet, a fee is added on the payment page.`,
+    topUpFeeNote: (amount: string) => `You get ${amount} of credit. With QRIS you pay exactly ${amount}. With virtual account and e-wallet, a fee is added on the payment page.`,
     topUpContinue: 'Continue to payment',
     topUpOpening: 'Opening…',
     topUpOpenPage: 'Open the payment page again',

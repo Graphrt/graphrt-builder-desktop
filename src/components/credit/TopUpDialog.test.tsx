@@ -13,7 +13,7 @@ describe('Top up dialog', () => {
     setLocale('en')
     show()
     fireEvent.click(screen.getByRole('button', { name: 'Rp 250,000' }))
-    expect(screen.getByText('Credit that arrives Rp 250,000. With QRIS you pay exactly Rp 250,000. With virtual account and e-wallet, a fee is added on the payment page.')).toBeInTheDocument()
+    expect(screen.getByText('You get Rp 250,000 of credit. With QRIS you pay exactly Rp 250,000. With virtual account and e-wallet, a fee is added on the payment page.')).toBeInTheDocument()
   })
 
   it('in Indonesian too, and not for an amount below the smallest top up', () => {
