@@ -506,7 +506,7 @@ graph:
     assert!(!trial.contains("fallbacks") && !trial.contains("anthropic"), "{trial}");
     assert!(trial.contains("gpt-4o-mini"));
     let workflow = graphrt_core::Workflow::parse(&trial).unwrap();
-    let step = workflow.graph.nodes.iter().find(|node| node.id.to_string() == "helper").unwrap();
+    let step = workflow.graph.nodes.iter().find(|node| node.id == "helper").unwrap();
     assert_eq!(step.config.get("long_term_memory"), Some(&json!({"graph": true, "write": "off"})), "{trial}");
 }
 
