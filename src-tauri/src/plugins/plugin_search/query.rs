@@ -38,13 +38,14 @@ static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\+?\d[\d ().\-]{4,}\
 /// @example `kirim ke budi@mail.com isi /home/budi/data.csv` becomes `kirim ke isi`
 pub(crate) fn condense(text: &str) -> String {
     let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-    // A key, token or password someone typed: the patterns of the crash reports.
-    let text = crate::crash_reports::scrub::without_credentials(&text)
-        .replace(crate::crash_reports::scrub::CREDENTIAL_MASK, " ");
     let text = LONG_QUOTE.replace_all(&text, " ");
     let text = URL.replace_all(&text, " ");
     let text = EMAIL.replace_all(&text, " ");
     let text = PATH.replace_all(&text, " ");
+    // A key, token or password someone typed: the patterns of the crash reports. After the addresses, so a key
+    // inside an address does not split it and leave its rest behind.
+    let text = crate::crash_reports::scrub::without_credentials(&text)
+        .replace(crate::crash_reports::scrub::CREDENTIAL_MASK, " ");
     let text = NUMBER.replace_all(&text, |found: &Captures<'_>| {
         let digits = found[0].chars().filter(char::is_ascii_digit).count();
         if digits >= MIN_NUMBER_DIGITS {
@@ -99,6 +100,25 @@ mod tests {
             assert!(!sent.contains(key), "{key} must not be sent: {sent}");
         }
         assert_eq!(condense("Kirim ringkasan penjualan lewat Slack"), "Kirim ringkasan penjualan lewat Slack");
+    }
+
+    #[test]
+    fn a_key_inside_an_address_or_a_long_quote_takes_the_whole_address_or_quote_out() {
+        let sent = condense("Ambil order dari https://api.tokoku.id/orders?api_key=abc123&pelanggan=Budi tiap pagi");
+        assert_eq!(sent, "Ambil order dari tiap pagi");
+        let quoted = condense("Pakai ini \"Authorization header is Bearer sk-live-0123456789abcdef please\" untuk API");
+        assert!(!quoted.contains("sk-live") && !quoted.contains("0123456789abcdef"), "{quoted}");
+    }
+
+    #[test]
+    fn a_service_named_after_token_stays_and_a_typed_password_goes() {
+        assert_eq!(
+            condense("Isi pulsa pakai token GitHub dan token listrik"),
+            "Isi pulsa pakai token GitHub dan token listrik"
+        );
+        let sent = condense("Masuk dengan kata sandi: Rahasia2026 lalu ambil laporan");
+        assert!(!sent.contains("Rahasia2026"), "{sent}");
+        assert!(sent.contains("ambil laporan"), "{sent}");
     }
 
     #[test]

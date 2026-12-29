@@ -136,6 +136,7 @@ async fn a_step_added_to_an_agent_that_waits_for_its_answer_posts_only_the_typed
     })
     .await;
     // The typed description of the build is still asked, alone; the app's answer never leaves.
+    assert!(!asked.is_empty(), "the typed description is still searched");
     assert!(asked.iter().all(|sentence| sentence.as_str() == job), "{asked:?}");
     assert!(asked.iter().all(|sentence| !sentence.contains("MARK")), "{asked:?}");
 }
@@ -172,4 +173,24 @@ async fn a_repair_still_lists_the_plugins_the_document_uses() {
     let requests = mock.requests();
     let prompt = format!("{}\n{}", requests[0].messages[0].text(), requests[0].messages[1].text());
     assert!(prompt.contains("fixture-mail"), "the local matcher still lists the plugin: {prompt}");
+}
+
+#[tokio::test]
+async fn with_the_search_off_a_typed_change_still_matches_the_whole_job_on_this_computer() {
+    let db = Database::open_in_memory().unwrap();
+    // The plugin is named only in the saved description, not in the typed message.
+    let agent = agent_described(&db, "Write an offer for the mail");
+    let (mock, builder) = builder_replaying(&[draft(SIMPLE_ANSWER)]);
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let (fixture, service) = published_search_service();
+    service.set_plugin_search_enabled(false);
+    crate::plugins::active::publish_search(Some(service));
+    crate::plugins::active::publish_catalog(Some(Arc::new(crate::plugins::tests::not_installed_catalog())));
+    let _ = revise_agent_with_model(&db, &builder, &agent.id, "Make it shorter", &|_| {}).await;
+    crate::plugins::active::publish_search(None);
+    crate::plugins::active::publish_catalog(None);
+    assert!(asked_sentences(&fixture).is_empty(), "the search is off");
+    let requests = mock.requests();
+    let prompt = format!("{}\n{}", requests[0].messages[0].text(), requests[0].messages[1].text());
+    assert!(prompt.contains("fixture-mail"), "the description is matched on this computer: {prompt}");
 }

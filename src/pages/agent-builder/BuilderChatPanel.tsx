@@ -172,16 +172,17 @@ interface ChangeRequestFormProps {
 /** Prompt box at the bottom of the chat column. */
 function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, canChange = true, cannotChangeReason = null }: ChangeRequestFormProps) {
   const [draftRequest, setDraftRequest] = useState('')
-  // What the app put in the box ("Fix it in chat") since the last message was sent. It can quote the error of a run,
-  // so a message that still holds it is the app's and never reaches the plugin search on the server, also after an
-  // edit, an undo or a paste. The origin is decided from the text when it is sent ([`originOf`]).
-  const prefillRef = useRef<string | null>(null)
+  // Every text the app put in the box ("Fix it in chat") while the chat is open. It can quote the error of a run,
+  // so a message that still holds one is the app's and never reaches the plugin search on the server, also after an
+  // edit, an undo, a paste or a send that failed and is pasted again. The origin is decided from the text when it is
+  // sent ([`originOf`]).
+  const prefillsRef = useRef<string[]>([])
   const promptRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     if (!askDraft) return
     setDraftRequest(askDraft.text)
-    prefillRef.current = askDraft.text
+    prefillsRef.current = [...prefillsRef.current, askDraft.text]
     promptRef.current?.focus()
   }, [askDraft])
 
@@ -189,9 +190,8 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, can
     const trimmedRequest = draftRequest.trim()
     if (!trimmedRequest || isBusy || !canChange || attachments.isChecking) return
     const files = attachments.takeForSending()
-    onSubmitRequest(trimmedRequest, originOf(trimmedRequest, prefillRef.current), files.length > 0 ? { attachments: attachmentsRequest(files), chips: chipsOf(files) } : undefined)
+    onSubmitRequest(trimmedRequest, originOf(trimmedRequest, prefillsRef.current), files.length > 0 ? { attachments: attachmentsRequest(files), chips: chipsOf(files) } : undefined)
     setDraftRequest('')
-    prefillRef.current = null
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {

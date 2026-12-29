@@ -157,4 +157,4 @@ without credentials in it.
 
 - Reading the balance from the `x-graphrt-balance` header of an answer (graphrt-llm does not hand out headers).
 - Pausing a run when the credit ends (`resumable`), and Graphrt Credit in agents
-  that are put online (needs a token per agent).
+  put online from the desktop app (needs a token per agent).

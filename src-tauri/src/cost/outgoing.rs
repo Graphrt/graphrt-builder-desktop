@@ -193,8 +193,10 @@ pub fn sizes_only(calls: &[ModelCall]) -> String {
 /// joined text had a secret or a credential line taken out, the router must not see two different
 /// answers as the same (`Token: 111` and `Token: 222` would both read `Token: [redacted]`), so the
 /// two sides get different masks and such a step is kept.
-const ORIGINAL_MASK: &str = "[redacted 1]";
-const CANDIDATE_MASK: &str = "[redacted 2]";
+/// The router also compares the numbers in long answers, so the masks hold rare numbers, not 1 and 2, which a
+/// numbered list has anyway.
+const ORIGINAL_MASK: &str = "[redacted 7100001]";
+const CANDIDATE_MASK: &str = "[redacted 7100002]";
 
 /// `text` with saved secrets and credential lines taken out again, every mask written as `mask`.
 fn scrubbed(rules: &Rules, text: &str, mask: &str) -> String {

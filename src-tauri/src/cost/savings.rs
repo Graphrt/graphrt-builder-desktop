@@ -251,7 +251,8 @@ pub fn recommend_body(original: &Recording, tried: &[(String, Recording)], secre
 
 /// The agent as the test runs it: every model step on the candidate, without the backup models
 /// of a step (they could reach a provider the question does not name) and without saving notes to
-/// the agent's memory (the test must leave the agent as it is, as the quality checks do).
+/// the agent's memory (the quality checks do the same). Helper agents are not covered: they run with their own
+/// document and can still save notes to their own memory, as the question and docs/privacy.md say.
 ///
 /// # Errors
 /// `Workflow` when the document cannot be read or written.

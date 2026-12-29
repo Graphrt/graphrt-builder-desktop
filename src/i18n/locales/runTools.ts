@@ -69,15 +69,16 @@ export const runTools = defineMessages(
       candidateLine: (model: string, saves: string) => `${model}: could save about ${saves} per run`,
       candidateSkipped: (reason: string) => `Left out: ${reason}`,
       nothingToTry: 'No cheaper model fits the limits, so there is nothing to try.',
-      testCost: (expected: string, most: string) => `Trying them costs about ${expected} and at most ${most}.`,
+      testCost: (expected: string, most: string) =>
+        `By our estimate, trying them costs about ${expected} and at most ${most}, not counting other agents this agent uses.`,
       tryIt: 'Try them on this run',
       trying: 'Trying the cheaper models…',
       confirmTitle: 'Try cheaper models?',
       confirmBody: (models: string, receiver: string, most: string) =>
-        `Graphrt will run this recorded run again on ${models}, once for each model. ${receiver} gets the instructions and the data of the run for this. It uses your AI credit, key or account. By our estimate it costs about ${most} at most, not counting helper agents. The agent itself is not changed.`,
+        `Graphrt will run this recorded run again on ${models}, once for each model. The instructions and the data of the run go to ${receiver} for this. It uses your AI credit, key or account. By our estimate it costs about ${most} at most, not counting other agents it uses. The agent itself is not changed.`,
       cliReceiver: (tool: string) => `${tool} and the AI service behind it`,
       confirmRealSends:
-        'Steps that send or save can run for real again, for example an email or a message. Helper agents always run for real, with their own AI provider. Other agents and services this agent uses can get data too, as in any run.',
+        'Steps that send or save can run for real again, for example an email or a message. Helper agents always run for real, with their own AI provider. Other agents and services it uses can get data too, as in any run. When the agent stops to ask you, the test of that model ends.',
       confirmSends:
         'After that, these parts are sent to Graphrt to compare them. The AI answers of this run and the new ones, the tools the AI asked for and what it filled in, the step names, the model names, and the token counts or the size of the call when there are none. They can hold names, figures and text from your files.',
       confirmNotSent: 'The instructions, your files and what the tools answered are not sent for this comparison.',
@@ -194,15 +195,16 @@ export const runTools = defineMessages(
       candidateLine: (model: string, saves: string) => `${model} bisa hemat sekitar ${saves} per run`,
       candidateSkipped: (reason: string) => `Tidak dipakai karena ${reason}`,
       nothingToTry: 'Tidak ada model yang lebih murah yang muat dalam batas, jadi tidak ada yang dicoba.',
-      testCost: (expected: string, most: string) => `Mencobanya menghabiskan sekitar ${expected}, paling banyak ${most}.`,
+      testCost: (expected: string, most: string) =>
+        `Menurut perkiraan kami, mencobanya menghabiskan sekitar ${expected}, paling banyak ${most}, belum termasuk agent lain yang dipakai agent ini.`,
       tryIt: 'Coba pada run ini',
       trying: 'Mencoba model yang lebih murah…',
       confirmTitle: 'Coba model yang lebih murah?',
       confirmBody: (models: string, receiver: string, most: string) =>
-        `Graphrt akan menjalankan lagi run yang direkam ini dengan ${models}, satu kali untuk tiap model. Untuk itu ${receiver} menerima petunjuk dan data run ini. Ini memakai kredit, kunci, atau akun AI kamu. Menurut perkiraan kami biayanya paling banyak sekitar ${most}, belum termasuk agent pembantu. Agent tidak diubah.`,
+        `Graphrt akan menjalankan lagi run yang direkam ini dengan ${models}, satu kali untuk tiap model. Untuk itu petunjuk dan data run ini dikirim ke ${receiver}. Ini memakai kredit, kunci, atau akun AI kamu. Menurut perkiraan kami biayanya paling banyak sekitar ${most}, belum termasuk agent lain yang dipakainya. Agent tidak diubah.`,
       cliReceiver: (tool: string) => `${tool} dan layanan AI di belakangnya`,
       confirmRealSends:
-        'Langkah yang mengirim atau menyimpan bisa berjalan sungguhan lagi, misalnya email atau pesan. Agent pembantu selalu berjalan sungguhan, dengan penyedia AI miliknya sendiri. Agent dan layanan lain yang dipakai agent ini juga bisa menerima data, seperti di run biasa.',
+        'Langkah yang mengirim atau menyimpan bisa berjalan sungguhan lagi, misalnya email atau pesan. Agent pembantu selalu berjalan sungguhan, dengan penyedia AI miliknya sendiri. Agent dan layanan lain yang dipakai juga bisa menerima data, seperti di run biasa. Kalau agent berhenti untuk bertanya ke kamu, percobaan model itu selesai.',
       confirmSends:
         'Setelah itu bagian berikut dikirim ke Graphrt untuk dibandingkan. Jawaban AI di run ini dan jawaban yang baru, alat yang diminta AI beserta isiannya, nama langkah, nama model, dan jumlah token, atau ukuran panggilannya kalau jumlah token tidak ada. Isinya bisa memuat nama, angka, dan teks dari file kamu.',
       confirmNotSent: 'Petunjuk, file kamu, dan jawaban dari alat tidak dikirim untuk perbandingan ini.',

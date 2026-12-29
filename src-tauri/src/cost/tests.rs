@@ -369,6 +369,20 @@ fn two_different_answers_that_were_both_cut_do_not_look_the_same_to_the_router()
     assert_ne!(original_text, candidate_text);
 }
 
+#[test]
+fn the_masks_hold_rare_numbers_so_a_numbered_list_still_differs() {
+    let answer = |token: &str| {
+        format!(
+            r#"{{"seq":1,"kind":"model","node":"a","target":"openai","input":{{"model":"gpt-5.4"}},"output":{{"deltas":[{{"text":"Token: {token}\n1. Open the meter\n2. Type the token\n3. Done"}}]}}}}"#
+        )
+    };
+    let original = recording_of(&[&answer("111")]);
+    let candidate = recording_of(&[&answer("222").replace("gpt-5.4", "gpt-4o-mini")]);
+    let body = recommend_body(&original, &[("gpt-4o-mini".to_owned(), candidate)], &[]).to_string();
+    assert!(body.contains("[redacted 7100001]") && body.contains("[redacted 7100002]"), "{body}");
+    assert!(!body.contains("[redacted 1]") && !body.contains("[redacted 2]"), "{body}");
+}
+
 /// A whole test of cheaper models against fake servers: a scripted model stands in for the provider and the stub
 /// for the router. Returns the posted bodies and how many model calls were made.
 async fn tried(consent: bool) -> (AppResult<super::savings::SavingsAdvice>, Vec<(String, Value)>, usize) {
@@ -468,19 +482,32 @@ async fn without_consent_the_same_test_calls_no_model_and_posts_nothing() {
 
 #[test]
 fn the_test_runs_without_backup_models_and_without_memory_writes() {
-    let flow = include_str!("../../fixtures/flows/simple_answer.yaml").replace(
-        "completion_params: { temperature: 0.2, max_tokens: 400 }",
-        "completion_params: { temperature: 0.2, max_tokens: 400 }\n        fallbacks: [ { provider: anthropic, name: claude-haiku-5-5 } ]",
-    );
-    assert!(flow.contains("fallbacks"));
+    let flow = r#"version: "1"
+name: support
+graph:
+  nodes:
+    - { id: start, type: start, variables: [{ variable: question, type: paragraph, required: true }] }
+    - id: helper
+      type: agent
+      model: { provider: openai, name: gpt-5.4, fallbacks: [{ provider: anthropic, name: claude-haiku-5-5 }] }
+      query: "{{#start.question#}}"
+      long_term_memory: { graph: true }
+    - { id: end, type: end, outputs: [{ variable: result, value_selector: [helper, text], value_type: string }] }
+  edges:
+    - { source: start, target: helper }
+    - { source: helper, target: end }
+"#;
     let switches = [crate::agent_graph::node_models::ModelSwitch {
-        node_id: "answer_question".into(),
+        node_id: "helper".into(),
         provider: "openai".into(),
         model: "gpt-4o-mini".into(),
     }];
-    let trial = super::savings::trial_flow(&flow, &switches).unwrap();
+    let trial = super::savings::trial_flow(flow, &switches).unwrap();
     assert!(!trial.contains("fallbacks") && !trial.contains("anthropic"), "{trial}");
     assert!(trial.contains("gpt-4o-mini"));
+    let workflow = graphrt_core::Workflow::parse(&trial).unwrap();
+    let step = workflow.graph.nodes.iter().find(|node| node.id.to_string() == "helper").unwrap();
+    assert_eq!(step.config.get("long_term_memory"), Some(&json!({"graph": true, "write": "off"})), "{trial}");
 }
 
 /// Graphrt Studio reads a missing argument as `null`: a page without `consent` is refused before the command runs.

@@ -17,16 +17,21 @@ agents, runs, recordings, documents and keys are stored there by Graphrt. On thi
 - **Documents in Knowledge**: a knowledge base with an OpenAI or Azure OpenAI embedding
   model sends the text of its documents there to index them, and each question to search
   them. A new knowledge base uses OpenAI when an OpenAI key is saved. With the embedding
-  model on this computer nothing leaves.
+  model on this computer, indexing and searching send nothing. The passages an agent finds
+  still go to its AI model, and an agent you put online takes a copy of its knowledge
+  along.
 - **Sites, apps and plugins**: an agent sends them what its steps say.
 - **What you share yourself**: an agent you put online, push to GitHub or share with a
   team. A shared agent (its name, description, steps and layout) is kept in step on the
   team server, which is Graphrt's hosted server unless your company runs its own, see
   [teams.md](teams.md).
-- **Updates, downloads and sign in**: the app asks `github.com` for a new version when it
-  starts and every four hours. It downloads plugins from the addresses the plugin catalog
-  names and the plugin runtime from `nodejs.org`, and the Graphrt sign in goes to
-  `collab.graphrt.com`. These requests carry no text from your agents.
+- **Updates, downloads and sign in**: the app asks `github.com` for a new version at
+  least every four hours while it is open. It downloads plugins from the addresses the
+  plugin catalog names, the plugin runtime from `nodejs.org` and the tools for **Put it
+  online** from `github.com`. The Graphrt sign in goes to `collab.graphrt.com`. With
+  Graphrt Credit connected, the app asks `api.graphrt.com` for the balance when
+  Connections or the New agent screen opens, and every five seconds for up to three
+  minutes after you start a top up. These requests carry no text from your agents.
 - **Graphrt services**, described below: the plugin search of the builder, the search box
   on the Plugins page, prices and the comparison of cheaper models, and the check for
   harmful plugins.
@@ -121,12 +126,13 @@ Graphrt Studio the team and the member go along too.
     through the router. For an AI command line tool such as Claude Code it is the AI
     service behind the tool.
   - Calls the recording has with the same input are played from it. Steps that send or
-    save can run for real again, for example an email or a message.
+    save can run for real again, for example an email or a message. When the agent stops
+    to ask you, the test of that model ends.
   - Helper agents (**Ask other agents for help**) are not part of the recording. They
-    always run for real, with their own AI provider. Other agents and services the agent
-    uses can get data too, as in any run.
-  - The test saves no notes to the memory of the agent. Its cost is an estimate and does
-    not count helper agents.
+    always run for real, with their own AI provider, and can save notes to their own
+    memory. Other agents and services the agent uses can get data too, as in any run.
+  - The test saves no notes to the memory of the agent itself. Its cost is an estimate
+    and does not count other agents it uses.
   - Afterwards the router compares the answers. For that it gets the AI answers of the
     recorded run and of the models tried, the tools the AI asked for and what it filled
     in, the step names, the model names, and the token counts or the size of the call when
