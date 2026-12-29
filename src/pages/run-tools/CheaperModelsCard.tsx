@@ -87,6 +87,7 @@ export function trialLine(trial: ModelTrial, t: CostTexts): string {
   // A message often ends with its own full stop: it goes in brackets without one.
   const message = (trial.message ?? '').trim().replace(/\.+$/, '')
   if (trial.outcome === 'couldNotStart') return `${t.couldNotStart(trial.model, message)} ${t.nothingOut}`
+  if (trial.outcome === 'stoppedBeforeEnd') return `${t.stoppedBeforeEnd(trial.model, message)} ${t.nothingOut}`
   if (trial.outcome === 'failed') {
     const failed = t.modelFailed(trial.model, trial.step ?? '', message)
     return [failed, trial.unlikeRecordedRun ? t.failedUnlikeRecorded : t.failedNotCompared, t.nothingOut].join(' ')

@@ -147,10 +147,11 @@ Graphrt Studio the team and the member go along too.
     Some steps are never in a recording (a sub workflow, adding to or listing a Knowledge
     base). The test plays the version of the agent that made the run. A step that waits
     for your approval, a helper agent and another AI model end the test in the same way.
-  - When a step of any kind fails in the test and did not fail like that in the recorded
-    run, also when the agent goes on after it, the answers of that model are not compared
-    and it is never advised. Otherwise the AI answers it gave up to the stop are still
-    compared.
+  - When a step of any kind fails in the test, also when the agent goes on after it, and
+    the same step did not fail for the same loop item in the recorded run, the answers of
+    that model are not compared and it is never advised. The same happens when the test is
+    stopped before its end by a limit of tokens, money, time or steps. Otherwise the AI
+    answers it gave up to the stop are still compared.
   - Its cost is an estimate.
   - Afterwards the router compares the answers. For that it gets the AI answers of the
     recorded run and of the models tried, the tools the AI asked for and what it filled

@@ -131,6 +131,7 @@ describe('RunToolsCards', () => {
         { model: 'gpt-4.1-nano', outcome: 'stoppedAtStep', step: 'Prepare', message: null, unlikeRecordedRun: false, answered: false, compared: false },
         { model: 'gpt-4.1-mini', outcome: 'finished', step: null, message: null, unlikeRecordedRun: false, answered: false, compared: false },
         { model: 'o4-mini', outcome: 'failed', step: 'Check', message: 'no bad offers', unlikeRecordedRun: false, answered: true, compared: false },
+        { model: 'gpt-4.1', outcome: 'stoppedBeforeEnd', step: null, message: 'the token budget of the run is used up.', unlikeRecordedRun: false, answered: true, compared: false },
       ],
       steps: [{ step: 'write_message', fromModel: 'gpt-5.4', toModel: null, switch: false, summary: '', savesPerRun: 0 }],
       savesPerRun: 0,
@@ -156,6 +157,7 @@ describe('RunToolsCards', () => {
     expect(
       screen.getByText('The test of gpt-4.1-nano stopped at the step “Prepare”, because the recording does not have what that step needed. No step sent or saved anything. It finished no AI step, so there is nothing to compare for it.'),
     ).toBeInTheDocument()
+    expect(screen.getByText('The test of gpt-4.1 stopped before the end (the token budget of the run is used up). The answers of this model are not compared. No step sent or saved anything.')).toBeInTheDocument()
     expect(screen.getByText('gpt-4.1-mini went through the whole run. No step sent or saved anything. It finished no AI step, so there is nothing to compare for it.')).toBeInTheDocument()
     expect(screen.queryByText(/Nothing was sent|wrote something else at|\.\./)).not.toBeInTheDocument()
     expect(screen.getByText(/gpt-5\.4-nano asked a helper agent at the step “Research”\. Helper agents are not in the recording/)).toBeInTheDocument()

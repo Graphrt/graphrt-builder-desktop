@@ -9,6 +9,8 @@ use serde::Serialize;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepFailure {
+    /// The frame the step ran in: empty for the top of the run, `<loop>[<n>]` for one item.
+    pub frame: String,
     pub node_id: String,
     /// The machine readable category of the error (`http_status`, `code_error`...).
     pub kind: String,
@@ -47,8 +49,9 @@ pub async fn follow(mut stream: graphrt_core::RunStream) -> Observation {
     let mut observation = Observation::default();
     while let Some(event) = stream.next().await {
         match event {
-            Event::NodeFailed { node_id, error, error_type, handled, .. } => {
+            Event::NodeFailed { frame, node_id, error, error_type, handled, .. } => {
                 observation.failures.push(StepFailure {
+                    frame: frame.to_string(),
                     node_id: node_id.to_string(),
                     kind: error_type,
                     message: error,

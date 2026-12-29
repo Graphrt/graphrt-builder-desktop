@@ -177,7 +177,7 @@ impl Rig {
         let observation = self.harness.runs.observe_flow(agent, flow, inputs, false, &plan).await.unwrap();
         assert!(observation.succeeded || observation.paused, "the recorded run worked: {observation:?}");
         *self.recorded_failures.lock().unwrap() =
-            observation.failures.iter().map(|failure| (failure.node_id.clone(), failure.message.clone())).collect();
+            observation.failures.iter().map(|failure| (failure.frame.clone(), failure.node_id.clone())).collect();
     }
 
     /// Tries the cheaper model, which answers `answers`, on the recorded run.
@@ -1008,4 +1008,71 @@ fn only_a_run_the_person_watched_is_tested_with_a_visible_window() {
     assert!(watched(r#"{"url":"https://a.example","headed":true,"highlight":true}"#));
     assert!(!watched(r#"{"url":"https://a.example","headed":true}"#), "the agent's own visible window");
     assert!(!watched(r#"{"url":"https://a.example"}"#));
+}
+
+/// The answers of a loop over three people where the item `failing` (0, 1 or 2) gets a bad offer.
+fn bad_offer_for(failing: usize) -> Vec<Vec<graphrt_llm::ChatDelta>> {
+    (0..3).map(|item| text(if item == failing { "OfferA Bad" } else { "OfferA" })).collect()
+}
+
+#[tokio::test]
+async fn a_check_failing_on_another_loop_item_than_in_the_recorded_run_is_a_failure_of_the_model() {
+    let rig = Rig::new(false).await;
+    let agent = rig.agent(&looped_offers(LOOPED_WRITE));
+    let people = json!({"people": ["Ana", "Budi", "Citra"]});
+    // Budi failed the check in the recorded run, Citra fails it with the tried model.
+    rig.record(&agent, people.clone(), bad_offer_for(1)).await;
+    let router = router_moving_write();
+
+    let advice = rig.try_cheaper(&agent, people, bad_offer_for(2), &router).await.unwrap();
+
+    assert!(advice.steps.iter().all(|step| !step.switch), "{:?}", advice.steps);
+    assert!(router.asked.lock().unwrap().is_empty(), "the model is not compared");
+    assert_eq!(model_line(&advice).outcome, crate::cost::savings::TrialOutcome::Failed);
+}
+
+#[tokio::test]
+async fn a_step_that_failed_on_another_item_of_the_recorded_run_gets_the_short_sentence() {
+    let rig = Rig::new(false).await;
+    let agent = rig.agent(&looped_offers(LOOPED_WRITE));
+    let people = json!({"people": ["Ana", "Budi", "Citra"]});
+    rig.record(&agent, people.clone(), bad_offer_for(1)).await;
+
+    let advice = rig.try_cheaper(&agent, people, bad_offer_for(2), &router_moving_write()).await.unwrap();
+
+    let line = model_line(&advice);
+    assert_eq!(line.step.as_deref(), Some("Check offer"));
+    assert!(!line.unlike_recorded_run, "the step did fail in the recorded run, on Budi: {line:?}");
+}
+
+#[tokio::test]
+async fn a_test_a_token_limit_stopped_is_not_a_test_that_could_not_start() {
+    let rig = Rig::new(false).await;
+    let agent = rig.agent(&offer_flow("", "    - { source: write, target: end }"));
+    rig.record(&agent, inputs(), vec![text("OfferA")]).await;
+    crate::engine::spending::save(
+        &rig.harness.db,
+        &agent.id,
+        crate::engine::spending::SpendingLimit { max_total_tokens: Some(1_000), max_cost_micros: None },
+    )
+    .unwrap();
+    let usage = graphrt_llm::ChatDelta::Usage(graphrt_core::event::Usage {
+        prompt_tokens: 4_000,
+        completion_tokens: 1_000,
+        total_tokens: 5_000,
+        cost_micros: 0,
+        ..Default::default()
+    });
+    let long = vec![
+        graphrt_llm::ChatDelta::Text("OfferA".into()),
+        usage,
+        graphrt_llm::ChatDelta::Finish(graphrt_llm::FinishReason::Stop),
+    ];
+    let router = router_moving_write();
+
+    let advice = rig.try_cheaper(&agent, inputs(), vec![long], &router).await.unwrap();
+
+    let line = model_line(&advice);
+    assert_eq!(line.outcome, crate::cost::savings::TrialOutcome::StoppedBeforeEnd, "{line:?}");
+    assert!(!line.compared && router.asked.lock().unwrap().is_empty());
 }

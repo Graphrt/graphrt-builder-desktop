@@ -106,11 +106,15 @@ pub enum TrialOutcome {
     OtherModel,
     /// A step wanted to save to the agent's memory.
     MemoryWrite,
-    /// A step of any kind failed in the test (also one the agent handled itself) and did not fail
-    /// like that in the recorded run. Its answers are not compared.
+    /// A step of any kind failed in the test (also one the agent handled itself), and the same
+    /// step in the same frame (loop item) did not fail in the recorded run. Its answers are not
+    /// compared.
     Failed,
     /// The test could not start. There are no answers.
     CouldNotStart,
+    /// The run started and was stopped as a whole before its end (a limit of tokens, money, time
+    /// or steps). Its answers are not compared.
+    StoppedBeforeEnd,
 }
 
 /// The test of one model: where it stopped and whether its answers were compared.
@@ -121,10 +125,11 @@ pub struct ModelTrial {
     pub outcome: TrialOutcome,
     /// The title of the step where the test stopped, when it stopped at one.
     pub step: Option<String>,
-    /// What went wrong, for [`TrialOutcome::Failed`] and [`TrialOutcome::CouldNotStart`].
+    /// What went wrong, for [`TrialOutcome::Failed`], [`TrialOutcome::CouldNotStart`] and
+    /// [`TrialOutcome::StoppedBeforeEnd`].
     pub message: Option<String>,
-    /// For [`TrialOutcome::Failed`]: the failures of the recorded run were known, so the failure
-    /// is one that run did not have. `false` when its events are gone.
+    /// For [`TrialOutcome::Failed`]: the failures of the recorded run are known and that step failed
+    /// nowhere in it. `false` when its events are gone or the step failed there on another item.
     pub unlike_recorded_run: bool,
     /// The tried model answered at least one call before the test ended.
     pub answered: bool,
@@ -320,8 +325,8 @@ pub struct Trial<'a> {
     pub secrets: Vec<String>,
     /// The recorded run was started in the app, so it was the owner's (`sys.user_id`).
     pub as_person: bool,
-    /// The failed steps of the recorded run, as (step, error), handled ones too; `None` when its
-    /// events are gone.
+    /// The failed steps of the recorded run, as (frame, step), handled ones too: a loop item is its
+    /// own frame. `None` when its events are gone.
     pub recorded_failures: Option<Vec<(String, String)>>,
 }
 
@@ -364,7 +369,7 @@ pub fn without_consent() -> AppError {
     )
 }
 
-/// The failed steps of run `run_id` as (step, error), from its stored events; `None` when the
+/// The failed steps of run `run_id` as (frame, step), from its stored events; `None` when the
 /// run has no events any more.
 pub fn recorded_failures(db: &crate::storage::Database, run_id: &str) -> Option<Vec<(String, String)>> {
     let events = db.list_run_events(run_id).ok().filter(|events| !events.is_empty())?;
@@ -373,7 +378,7 @@ pub fn recorded_failures(db: &crate::storage::Database, run_id: &str) -> Option<
         events
             .iter()
             .filter(|record| record.event["type"] == "node_failed")
-            .map(|record| (text(&record.event["node_id"]), text(&record.event["error"])))
+            .map(|record| (text(&record.event["frame"]), text(&record.event["node_id"])))
             .collect(),
     )
 }
@@ -386,25 +391,17 @@ struct HowFar {
     unlike_recorded_run: bool,
 }
 
-/// The first step that failed in the test and not like that in the recorded run: the same step
-/// with the same error, as often or less, is a failure of the run itself and not of the model.
+/// The first step that failed in the test and not in the recorded run. A failure is the run's own
+/// only when the same step in the same frame (the same loop item) failed in the recorded run too,
+/// whatever its error says: such an item gives nothing in both runs, and an error text can read
+/// differently (a token taken out, a waiting time).
 fn new_failure<'a>(
     observation: &'a Observation,
     recorded: Option<&[(String, String)]>,
 ) -> Option<&'a crate::recordings::observe::StepFailure> {
-    let mut left: BTreeMap<(&str, &str), usize> = BTreeMap::new();
-    for (step, error) in recorded.unwrap_or_default() {
-        *left.entry((step.as_str(), error.as_str())).or_insert(0) += 1;
-    }
-    observation.failures.iter().find(|failure| {
-        match left.get_mut(&(failure.node_id.as_str(), failure.message.as_str())) {
-            Some(count) if *count > 0 => {
-                *count -= 1;
-                false
-            }
-            _ => true,
-        }
-    })
+    let failed: std::collections::BTreeSet<(&str, &str)> =
+        recorded.unwrap_or_default().iter().map(|(frame, step)| (frame.as_str(), step.as_str())).collect();
+    observation.failures.iter().find(|failure| !failed.contains(&(failure.frame.as_str(), failure.node_id.as_str())))
 }
 
 /// How far the test of `model` came: a step that failed in the test and not in the recorded run
@@ -431,11 +428,13 @@ fn trial_of(
     };
     if let Some(failure) = new_failure(observation, recorded_failures) {
         log::info!("the test of {model} failed at {}: {}", failure.node_id, failure.message);
+        // Said only when the step failed nowhere in the recorded run (no other loop item either).
+        let failed_before = recorded_failures.unwrap_or_default().iter().any(|(_, step)| *step == failure.node_id);
         return HowFar {
             outcome: TrialOutcome::Failed,
             step: Some(title(&failure.node_id)),
             message: Some(failure.message.clone()),
-            unlike_recorded_run: known,
+            unlike_recorded_run: known && !failed_before,
         };
     }
     if let Some(stop) = guard.stopped() {
@@ -455,26 +454,24 @@ fn trial_of(
     if observation.paused {
         return plain(TrialOutcome::Approval, observation.paused_at.as_deref().map(title));
     }
-    // The run failed as the recorded run did, or before any step.
-    let failure = observation.first_unhandled();
-    let message = failure
-        .map(|failure| failure.message.clone())
-        .or_else(|| observation.run_error.clone())
-        .unwrap_or_else(|| "the run did not finish".to_owned());
-    log::info!("the test of {model} did not finish: {message}");
-    match failure {
-        Some(failure) => HowFar {
-            outcome: TrialOutcome::Failed,
-            step: Some(title(&failure.node_id)),
-            message: Some(message),
-            unlike_recorded_run: false,
-        },
-        None => HowFar {
-            outcome: TrialOutcome::CouldNotStart,
+    // The run was stopped as a whole (a limit of tokens, money, time or steps), with no step that
+    // failed on its own.
+    if let Some(error) = &observation.run_error {
+        log::info!("the test of {model} stopped before the end: {error}");
+        return HowFar {
+            outcome: TrialOutcome::StoppedBeforeEnd,
             step: None,
-            message: Some(message),
+            message: Some(error.clone()),
             unlike_recorded_run: false,
-        },
+        };
+    }
+    // A step failed as in the recorded run and nothing else said why the run ended.
+    let failure = observation.first_unhandled();
+    HowFar {
+        outcome: TrialOutcome::StoppedBeforeEnd,
+        step: failure.map(|failure| title(&failure.node_id)),
+        message: Some(failure.map_or_else(|| "the run did not finish".to_owned(), |failure| failure.message.clone())),
+        unlike_recorded_run: false,
     }
 }
 
@@ -542,7 +539,11 @@ pub async fn try_models(trial: Trial<'_>, models: &[String], consent: bool) -> A
         let calls_on =
             |recording: &Recording| model_calls(recording).iter().filter(|call| same_model(&call.model, model)).count();
         let answered = candidate.as_ref().is_some_and(|candidate| calls_on(candidate) > calls_on(&recording));
-        let compared = answered && !matches!(how.outcome, TrialOutcome::Failed | TrialOutcome::CouldNotStart);
+        let compared = answered
+            && !matches!(
+                how.outcome,
+                TrialOutcome::Failed | TrialOutcome::CouldNotStart | TrialOutcome::StoppedBeforeEnd
+            );
         if let (true, Some(candidate)) = (compared, candidate) {
             tried.push((model.clone(), candidate));
         }
