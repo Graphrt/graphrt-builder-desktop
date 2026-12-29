@@ -182,7 +182,9 @@ pub fn closing_default(choice: &crate::credentials::ModelChoice, today: NaiveDat
 /// Two cases are said and not changed. A step whose prompt ends with an assistant message stays on its model when
 /// the replacement refuses that (`Fix::EndsWithAssistant`): only the person can rewrite the prompt. A step with an
 /// output limit that moves to a model that thinks by default keeps its limit, and is named
-/// (`Fix::ThinkingCountsInMaxTokens`).
+/// (`Fix::ThinkingCountsInMaxTokens`). A model that moves from its vendor's mode without thinking to the same model
+/// that thinks by default (`deepseek-chat` to `deepseek-flash`) gets thinking turned off, so the step works as it did
+/// (`Fix::TurnThinkingOff`).
 ///
 /// # Errors
 /// `Workflow` when the document cannot be read or written.
@@ -193,13 +195,19 @@ pub fn replace_closing_models(flow_yaml: &str, today: NaiveDate) -> AppResult<Op
     let mut listed = false;
     let mut moves: Vec<String> = Vec::new();
     for node in &mut workflow.graph.nodes {
-        let mut moved: Vec<(ModelPlace, String, String, String)> = Vec::new();
+        let mut moved: Vec<Move> = Vec::new();
         let mut config = Json::Object(std::mem::take(&mut node.config));
         walk(&mut config, ModelPlace::Step, &mut |mapping, place| {
             let Some((provider, name)) = model_of(mapping) else { return };
             if let Some(closing) = model_lifecycle::closing(&provider, &name, today) {
                 mapping.insert("name".into(), Json::String(closing.replacement.clone()));
-                moved.push((place, provider, name, closing.replacement));
+                moved.push(Move {
+                    place,
+                    provider,
+                    old: name,
+                    new: closing.replacement,
+                    thinking_off: closing.thinking_off,
+                });
             }
         });
         if let Json::Object(config) = config {
@@ -209,32 +217,41 @@ pub fn replace_closing_models(flow_yaml: &str, today: NaiveDate) -> AppResult<Op
             continue;
         }
         listed = true;
-        let places: Vec<ModelPlace> = moved.iter().map(|(place, ..)| *place).collect();
+        let places: Vec<ModelPlace> = moved.iter().map(|moved| moved.place).collect();
         let mut fitted = node.clone();
         let mut node_changes = super::model_fit::fit_node(&mut fitted, &places);
-        let own = moved.iter().find(|(place, ..)| *place == ModelPlace::Step);
-        if let Some((_, provider, old, new)) = own {
-            if node_changes
+        let own = moved.iter().find(|moved| moved.place == ModelPlace::Step);
+        // Only the step's own model refusing its prompt keeps the step on its model; a backup that refuses it is
+        // only named.
+        let kept = own.is_some()
+            && node_changes
                 .iter()
-                .any(|change| change.place == ModelPlace::Step && change.fix == Fix::EndsWithAssistant)
-            {
-                // The step stays on its model: fit only its other moved places.
-                if let Some(Json::Object(model)) = node.config.get_mut("model") {
-                    model.insert("name".into(), Json::String(old.clone()));
-                }
-                let others: Vec<ModelPlace> =
-                    places.iter().copied().filter(|place| *place != ModelPlace::Step).collect();
-                fitted = node.clone();
-                node_changes = super::model_fit::fit_node(&mut fitted, &others);
-                node_changes.insert(0, change_of(node, provider, new, Fix::EndsWithAssistant));
-            } else if let Some(max_tokens) = newly_thinking_limit(&fitted, provider, old, new) {
-                node_changes.push(change_of(node, provider, new, Fix::ThinkingCountsInMaxTokens { max_tokens }));
+                .any(|change| change.place == ModelPlace::Step && change.fix == Fix::EndsWithAssistant);
+        if let (true, Some(own)) = (kept, own) {
+            // The step stays on its model: fit only its other moved places.
+            if let Some(Json::Object(model)) = node.config.get_mut("model") {
+                model.insert("name".into(), Json::String(own.old.clone()));
+            }
+            let others: Vec<ModelPlace> = places.iter().copied().filter(|place| *place != ModelPlace::Step).collect();
+            fitted = node.clone();
+            node_changes = super::model_fit::fit_node(&mut fitted, &others);
+            node_changes.insert(0, change_of(node, ModelPlace::Step, &own.provider, &own.new, Fix::EndsWithAssistant));
+        }
+        for moved in moved.iter().filter(|moved| moved.thinking_off && !(kept && moved.place == ModelPlace::Step)) {
+            if turn_thinking_off(&mut fitted, moved.place) {
+                let fix = Fix::TurnThinkingOff { tools: false };
+                node_changes.push(change_of(&fitted, moved.place, &moved.provider, &moved.new, fix));
             }
         }
-        let kept = node_changes.iter().any(|change| change.fix == Fix::EndsWithAssistant);
-        for (place, _, old, new) in &moved {
-            let step = format!("{old} to {new}");
-            if !(kept && *place == ModelPlace::Step) && !moves.contains(&step) {
+        if let (false, Some(own)) = (kept, own) {
+            if let Some(max_tokens) = newly_thinking_limit(&fitted, &own.provider, &own.old, &own.new) {
+                let fix = Fix::ThinkingCountsInMaxTokens { max_tokens };
+                node_changes.push(change_of(node, ModelPlace::Step, &own.provider, &own.new, fix));
+            }
+        }
+        for moved in &moved {
+            let step = format!("{} to {}", moved.old, moved.new);
+            if !(kept && moved.place == ModelPlace::Step) && !moves.contains(&step) {
                 moves.push(step);
             }
         }
@@ -256,15 +273,52 @@ pub struct Replaced {
     pub moves: Vec<String>,
 }
 
-fn change_of(node: &NodeDoc, provider: &str, model: &str, fix: Fix) -> FitChange {
+/// One model the switch moved, in one place of a step.
+struct Move {
+    place: ModelPlace,
+    provider: String,
+    old: String,
+    new: String,
+    /// The old name was the new model's mode without thinking ([`Closing::thinking_off`]).
+    thinking_off: bool,
+}
+
+fn change_of(node: &NodeDoc, place: ModelPlace, provider: &str, model: &str, fix: Fix) -> FitChange {
     FitChange {
         step_id: node.id.clone(),
         step_title: node.title.clone(),
-        place: ModelPlace::Step,
+        place,
         provider: provider.to_owned(),
         model: model.to_owned(),
         fix,
     }
+}
+
+/// Writes `thinking: {type: disabled}` into the settings of the model at `place` (a step's own, its memory's or its
+/// summaries'; a backup has no settings of its own), unless they set thinking or a reasoning level already.
+/// Returns whether it wrote it.
+fn turn_thinking_off(node: &mut NodeDoc, place: ModelPlace) -> bool {
+    let model = match place {
+        ModelPlace::Step => node.config.get_mut("model"),
+        ModelPlace::Memory => node.config.get_mut("long_term_memory").and_then(|memory| memory.get_mut("graph")),
+        ModelPlace::Summary => node.config.get_mut("context_window").and_then(|window| window.get_mut("summarize")),
+        ModelPlace::Backup => None,
+    };
+    let model = match (place, model) {
+        (ModelPlace::Step, Some(Json::Object(model))) => model,
+        (_, Some(Json::Object(inner))) => match inner.get_mut("model") {
+            Some(Json::Object(model)) => model,
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let params = model.entry("completion_params").or_insert_with(|| Json::Object(Map::new()));
+    let Json::Object(params) = params else { return false };
+    if ["thinking", "reasoning_effort", "effort"].iter().any(|key| params.contains_key(*key)) {
+        return false;
+    }
+    params.insert("thinking".into(), crate::model_rules::thinking_disabled());
+    true
 }
 
 /// The step's output limit, when it moves from a model that does not think by itself to one that does: the
@@ -372,6 +426,7 @@ fn vendor_name(provider: &str) -> &str {
         "openai" => "OpenAI",
         "anthropic" => "Anthropic",
         "gemini" => "Google",
+        "deepseek" => "DeepSeek",
         other => other,
     }
 }

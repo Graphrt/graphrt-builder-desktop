@@ -259,3 +259,83 @@ fn an_azure_refusal_is_never_blamed_on_openai() {
     let blamed = closed_model_of_failure(&azure_main, "write", "model_bad_request", openai_refused, after).unwrap();
     assert_eq!((blamed.provider.as_str(), blamed.model.as_str()), ("openai", "gpt-4o-mini"));
 }
+
+/// DeepSeek retired `deepseek-chat` (the Flash model without thinking) and `deepseek-reasoner` (the Flash model
+/// thinking) on 24 July 2026: both move to `deepseek-flash`, which thinks by default.
+const DEEPSEEK_OLD: &str = r#"version: "1"
+name: deepseek
+graph:
+  nodes:
+    - { id: start, type: start, variables: [ { variable: q, type: paragraph, required: true } ] }
+    - id: write
+      type: llm
+      title: Write the answer
+      model: { provider: deepseek, name: deepseek-chat, completion_params: { temperature: 0.2, max_tokens: 300 } }
+      prompt_template:
+        - { role: user, text: "{{#start.q#}}" }
+    - id: think
+      type: llm
+      title: Think it through
+      model: { provider: deepseek, name: deepseek-reasoner, completion_params: { max_tokens: 4000 } }
+      prompt_template:
+        - { role: user, text: "{{#write.text#}}" }
+    - { id: end, type: end, outputs: [ { variable: answer, value_selector: [think, text] } ] }
+  edges:
+    - { source: start, target: write }
+    - { source: write, target: think }
+    - { source: think, target: end }
+"#;
+
+#[test]
+fn deepseek_chat_moves_with_thinking_off_and_deepseek_reasoner_keeps_thinking() {
+    let found = closing_models(DEEPSEEK_OLD, day("2026-12-29")).unwrap();
+    assert!(found.iter().all(|model| model.closing.closed && model.closing.replacement == "deepseek-flash"));
+    // The app knows no DeepSeek price: the note says so.
+    assert!(found.iter().all(|model| model.price.is_none() && model.replacement_price.is_none()));
+    let Replaced { flow_yaml: changed, changes, moves } =
+        replace_closing_models(DEEPSEEK_OLD, day("2026-12-29")).unwrap().expect("listed");
+    assert_eq!(moves, ["deepseek-chat to deepseek-flash", "deepseek-reasoner to deepseek-flash"]);
+    crate::flow::compile_flow(&changed).expect("still a valid agent");
+    let document: Json = serde_saphyr::from_str(&changed).unwrap();
+    let node =
+        |id: &str| document["graph"]["nodes"].as_array().unwrap().iter().find(|node| node["id"] == id).unwrap().clone();
+    assert_eq!(
+        node("write")["model"]["completion_params"],
+        serde_json::json!({"temperature": 0.2, "max_tokens": 300, "thinking": {"type": "disabled"}})
+    );
+    assert_eq!(
+        node("think")["model"],
+        serde_json::json!({"provider": "deepseek", "name": "deepseek-flash", "completion_params": {"max_tokens": 4000}})
+    );
+    let fixes: Vec<(&str, &Fix)> = changes.iter().map(|change| (change.step_id.as_str(), &change.fix)).collect();
+    // The reasoner keeps thinking; its limit is named, as for any move to a model that thinks by default.
+    assert_eq!(
+        fixes,
+        [
+            ("write", &Fix::TurnThinkingOff { tools: false }),
+            ("think", &Fix::ThinkingCountsInMaxTokens { max_tokens: 4000 })
+        ]
+    );
+    assert!(closing_models(&changed, day("2026-12-29")).unwrap().is_empty());
+}
+
+#[test]
+fn a_backup_that_refuses_the_prompt_does_not_hide_the_step_own_move() {
+    // The step's replacement takes a prompt that ends with an Assistant message, its backup's replacement does not.
+    let flow = OPUS_4_5.replace(
+        "      model: { provider: anthropic, name: claude-opus-4-5, completion_params: { temperature: 0.2 } }\n      memory",
+        "      model: { provider: openai, name: gpt-4o-mini, fallbacks: [ { provider: anthropic, name: claude-sonnet-4-5 } ] }\n      memory",
+    );
+    assert!(flow.contains("claude-sonnet-4-5"), "the step with the prefill got its backup");
+    let replaced = replace_closing_models(&flow, day("2027-01-13")).unwrap().expect("listed");
+    assert!(replaced.moves.contains(&"gpt-4o-mini to gpt-5.4-mini".to_owned()), "{:?}", replaced.moves);
+    assert!(replaced.moves.contains(&"claude-sonnet-4-5 to claude-sonnet-5-6".to_owned()), "{:?}", replaced.moves);
+    let lead: Vec<(&ModelPlace, &Fix)> = replaced
+        .changes
+        .iter()
+        .filter(|change| change.step_id == "lead")
+        .map(|change| (&change.place, &change.fix))
+        .collect();
+    assert_eq!(lead, [(&ModelPlace::Backup, &Fix::EndsWithAssistant)]);
+    assert!(replaced.flow_yaml.contains("name: gpt-5.4-mini"), "{}", replaced.flow_yaml);
+}

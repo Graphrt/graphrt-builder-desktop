@@ -53,6 +53,8 @@ export type SettingFix =
   | { fix: 'endsWithAssistant' }
   /** The new model thinks by default, and its thinking counts in the step's output limit, which stays. */
   | { fix: 'thinkingCountsInMaxTokens'; max_tokens: number }
+  /** Thinking is turned off. `tools`: because the step sends tools; else the old model was the new one without thinking. */
+  | { fix: 'turnThinkingOff'; tools: boolean }
 
 /** A setting the switch changes because the new model refuses it, one a backup model refuses, or one it only says. */
 export interface SettingChange {

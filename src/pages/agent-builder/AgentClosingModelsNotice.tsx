@@ -96,6 +96,8 @@ export function describeSettingChange(change: SettingChange): string {
       return t.keptForPrefill(step, change.model)
     case 'thinkingCountsInMaxTokens':
       return t.thinkingInLimit(step, change.model, fix.max_tokens)
+    case 'turnThinkingOff':
+      return fix.tools ? t.changeThinkingOffTools(step, change.model) : t.changeThinkingOffKept(step, change.model)
   }
 }
 

@@ -8,7 +8,7 @@
 //! - the one-click switch off a closing model ([`fit_node`] for each step it moved; the dialog lists the changes).
 //!
 //! A refused temperature is left out, an extractor on a model that refuses a forced tool reads the answer from text
-//! (`reasoning_mode: prompt`), a tool step on a model that needs it asks for `reasoning_effort: none`. The models of
+//! (`reasoning_mode: prompt`), a tool step on a model that needs it asks for `reasoning_effort: none` or thinking off. The models of
 //! a step's memory and of its summaries are fitted the same way. A setting whose value is a template (`{{...}}`) is
 //! filled in per run and left alone. A backup model gets the step's settings: it is reported, not changed.
 
@@ -143,6 +143,11 @@ fn apply(model: &mut Map<String, Json>, fixes: &[Fix]) -> bool {
             Fix::RemoveEffort { key, .. } => {
                 params.remove(key.as_str());
             }
+            Fix::TurnThinkingOff { .. } => {
+                params.insert("thinking".into(), model_rules::thinking_disabled());
+                params.remove("reasoning_effort");
+                params.remove("effort");
+            }
             Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
         }
     }
@@ -171,6 +176,12 @@ fn after(mut settings: Settings, fixes: &[Fix], kind: &str, config: &Map<String,
             Fix::SetEffort { key: EffortKey::Effort, to, .. } => settings.effort = Some(to.clone()),
             Fix::RemoveEffort { key: EffortKey::ReasoningEffort, .. } => settings.reasoning_effort = None,
             Fix::RemoveEffort { key: EffortKey::Effort, .. } => settings.effort = None,
+            Fix::TurnThinkingOff { .. } => {
+                settings.thinking_off = true;
+                settings.thinking_budget = false;
+                settings.reasoning_effort = None;
+                settings.effort = None;
+            }
             Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
         }
     }

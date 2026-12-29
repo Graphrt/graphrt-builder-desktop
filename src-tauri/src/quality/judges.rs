@@ -23,11 +23,16 @@ pub fn judge_document(path: &Path, model: &ModelChoice) -> Option<String> {
         .map(|(_, yaml)| yaml)?;
     // JSON strings are valid YAML scalars, so a model name can never change the document's shape.
     let quoted = |text: &str| serde_json::Value::String(text.to_owned()).to_string();
-    Some(
-        template
-            .replace("MODEL_PROVIDER", &quoted(model.provider.registry_name()))
-            .replace("MODEL_NAME", &quoted(&model.name)),
-    )
+    let document = template
+        .replace("MODEL_PROVIDER", &quoted(model.provider.registry_name()))
+        .replace("MODEL_NAME", &quoted(&model.name));
+    // The judges were written for a model that does not think (`model_rules::app_thinking_off`).
+    Some(match crate::model_rules::app_thinking_off(model.provider.registry_name(), &model.name) {
+        Some((key, value)) => {
+            document.replace("completion_params: { ", &format!("completion_params: {{ {key}: {value}, "))
+        }
+        None => document,
+    })
 }
 
 /// graphrt's assertion types plus `judge`, its judges compiled on `model` (once each).
@@ -60,5 +65,24 @@ mod tests {
             assert!(!document.contains("MODEL_NAME"));
         }
         assert!(judge_document(Path::new("judges/other.yaml"), &model).is_none());
+    }
+
+    #[test]
+    fn judges_on_deepseek_flash_ask_without_thinking() {
+        let model = ModelChoice { provider: ModelProvider::Deepseek, name: "deepseek-flash".into() };
+        for name in [GOOD_ANSWER_JUDGE, ANSWERS_QUESTION_JUDGE] {
+            let document = judge_document(Path::new(name), &model).unwrap();
+            crate::flow::summarize_flow(&document).unwrap();
+            let parsed: serde_json::Value = serde_saphyr::from_str(&document).unwrap();
+            for node in parsed["graph"]["nodes"].as_array().unwrap().iter().filter(|node| node["type"] == "llm") {
+                assert_eq!(
+                    node["model"]["completion_params"],
+                    serde_json::json!({"thinking": {"type": "disabled"}, "temperature": 0}),
+                    "{name}"
+                );
+            }
+        }
+        let openai = ModelChoice { provider: ModelProvider::Openai, name: "gpt-5.4-mini".into() };
+        assert!(!judge_document(Path::new(GOOD_ANSWER_JUDGE), &openai).unwrap().contains("thinking"));
     }
 }

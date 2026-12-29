@@ -17,7 +17,7 @@ describe('buildModelConnections', () => {
   })
 
   it('marks DeepSeek as the default when it is the default model provider', () => {
-    const cards = buildModelConnections(statuses, { provider: 'deepseek', name: 'deepseek-chat' })
+    const cards = buildModelConnections(statuses, { provider: 'deepseek', name: 'deepseek-flash' })
     expect(cards.find((card) => card.provider === 'deepseek')?.state).toBe('default')
     expect(cards.find((card) => card.provider === 'openai')?.state).toBe('connected')
   })
@@ -37,8 +37,8 @@ describe('buildModelConnections in the desktop app', () => {
   ]
 
   it('describes connected providers from real data, without design sample text', () => {
-    const cards = buildModelConnections(desktopStatuses, { provider: 'deepseek', name: 'deepseek-chat' }, { useDesignText: false })
-    expect(cards.find((card) => card.provider === 'deepseek')?.connectedDescription).toBe('Key in Keychain · default model deepseek-chat')
+    const cards = buildModelConnections(desktopStatuses, { provider: 'deepseek', name: 'deepseek-flash' }, { useDesignText: false })
+    expect(cards.find((card) => card.provider === 'deepseek')?.connectedDescription).toBe('Key in Keychain · default model deepseek-flash')
     expect(cards.find((card) => card.provider === 'openai')?.connectedDescription).toBe('Key in Keychain')
     expect(cards.find((card) => card.provider === 'ollama')?.connectedDescription).toBe('http://localhost:11434')
     expect(cards.map((card) => card.connectedDescription).join(' ')).not.toMatch(/\$|qwen|this month/)

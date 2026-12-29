@@ -32,6 +32,27 @@ describe('the run story of a step whose model was shut down', () => {
     expect(buildRunNarration(template, events).at(-1)?.text).toContain('OpenAI sudah menutup gpt-4o-mini pada 14 Januari 2027')
   })
 
+  it('names DeepSeek for its retired names, in English and Indonesian', () => {
+    const deepseek = { provider: 'deepseek', model: 'deepseek-chat', closes: '2026-07-24', replacement: 'deepseek-flash' }
+    const failed = events.map((one) => (one.event.closed_model ? { ...one, event: { ...one.event, closed_model: deepseek } } : one))
+    expect(buildRunNarration(template, failed).at(-1)?.text).toContain('DeepSeek shut down deepseek-chat on 24 July 2026')
+    const { unmount } = render(
+      <MemoryRouter>
+        <ErrorExplanation rawError="DeepSeek shut down the model deepseek-chat on 24 July 2026" stepDetail={null} errorType="model_closed" closedModel={deepseek} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/Open the agent and switch its steps to deepseek-flash with one click, then run it again\./)).toBeInTheDocument()
+    unmount()
+    setLocale('id')
+    expect(buildRunNarration(template, failed).at(-1)?.text).toContain('DeepSeek sudah menutup deepseek-chat pada 24 Juli 2026')
+    render(
+      <MemoryRouter>
+        <ErrorExplanation rawError="DeepSeek shut down the model deepseek-chat on 24 July 2026" stepDetail={null} errorType="model_closed" closedModel={deepseek} />
+      </MemoryRouter>,
+    )
+    expect(screen.getByText(/Buka agent ini, ganti langkahnya ke deepseek-flash dengan satu klik/)).toBeInTheDocument()
+  })
+
   it('reaches the step details, which name the project workflow file to change', () => {
     const inWorkflow = { ...closedModel, workflow: 'store-total' }
     const failed = events.map((one) => (one.event.closed_model ? { ...one, event: { ...one.event, closed_model: inWorkflow } } : one))

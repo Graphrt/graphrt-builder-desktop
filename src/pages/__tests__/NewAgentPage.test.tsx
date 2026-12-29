@@ -133,15 +133,15 @@ describe('NewAgentPage', () => {
   })
 
   it('shows the real default model on the chip', async () => {
-    vi.spyOn(sampleCredentialsBackend, 'getDefaultModel').mockResolvedValue({ provider: 'deepseek', name: 'deepseek-chat' })
+    vi.spyOn(sampleCredentialsBackend, 'getDefaultModel').mockResolvedValue({ provider: 'deepseek', name: 'deepseek-flash' })
     renderNewAgentPage()
     expect(screen.getByText('Checking model…')).toBeInTheDocument()
-    expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('deepseek-chat')
+    expect(await screen.findByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('deepseek-flash')
   })
 
   it('lists every model of each connected provider and switches between them', async () => {
     await sampleCredentialsBackend.setApiKey('deepseek', 'sk-deepseek')
-    await sampleCredentialsBackend.setDefaultModel({ provider: 'deepseek', name: 'deepseek-chat' })
+    await sampleCredentialsBackend.setDefaultModel({ provider: 'deepseek', name: 'deepseek-flash' })
     const setDefaultModelSpy = vi.spyOn(sampleCredentialsBackend, 'setDefaultModel')
     renderNewAgentPage()
 

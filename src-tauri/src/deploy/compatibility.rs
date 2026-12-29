@@ -601,6 +601,7 @@ pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::mo
             Fix::NoForcedTool => "a forced tool call".to_owned(),
             Fix::SetEffort { .. } | Fix::RemoveEffort { .. } => "the step's reasoning level".to_owned(),
             Fix::EndsWithAssistant => "a prompt that ends with an Assistant message".to_owned(),
+            Fix::TurnThinkingOff { .. } => "tools while it thinks".to_owned(),
             Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
         };
         return format!("{step}: the backup model {model} does not take {refused}, so online it may refuse the call.");
@@ -612,6 +613,7 @@ pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::mo
         Fix::NoForcedTool => "the answer is read from text, not from a forced tool call".to_owned(),
         Fix::SetEffort { to, .. } => format!("the reasoning level is set to {to}"),
         Fix::RemoveEffort { from, .. } => format!("the reasoning level {from} is left out"),
+        Fix::TurnThinkingOff { .. } => "thinking is turned off".to_owned(),
         Fix::EndsWithAssistant => {
             return format!(
                 "{step}: {model} refuses a prompt that ends with an Assistant message, so this step fails online. \

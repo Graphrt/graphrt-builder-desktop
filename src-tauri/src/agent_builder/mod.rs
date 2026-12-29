@@ -526,6 +526,8 @@ fn resolve_builder_model(db: &Database, credentials: &CredentialStore) -> AppRes
         .get(provider_name)
         .map_err(|error| AppError::Model(format!("the {provider_name} model is not available: {error}")))?;
     let available_providers = registry.names().map(str::to_owned).collect();
+    // The builder's requests were written for a model that does not think (`model_rules::AppRequestModel`).
+    let model = crate::model_rules::AppRequestModel::around(provider_name, model);
     // One conversation for the router: the draft and every repair of this build or revision.
     let model = crate::graphrt_credit::SessionModel::new_conversation(model);
     // What the calls cost is counted on the meter of the build they are made in (none outside a build).

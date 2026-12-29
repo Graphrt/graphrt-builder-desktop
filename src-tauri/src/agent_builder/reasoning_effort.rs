@@ -196,7 +196,7 @@ mod tests {
             (ModelProvider::Anthropic, "claude-3-5-sonnet-20241022"),
             (ModelProvider::Gemini, "gemini-2.5-flash"),
             (ModelProvider::Bedrock, "anthropic.claude-opus-5-5"),
-            (ModelProvider::Deepseek, "deepseek-chat"),
+            (ModelProvider::Deepseek, "deepseek-flash"),
             (ModelProvider::Ollama, "llama3"),
             (ModelProvider::ClaudeCodeCli, "claude-opus-5-5"),
         ] {

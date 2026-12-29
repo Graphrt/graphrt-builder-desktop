@@ -82,7 +82,7 @@ export function recommendedOllamaModel(catalog: ProviderModels[] | null): ModelC
 }
 
 /**
- * The recommended model of one provider, e.g. `deepseek` → deepseek-chat, a local CLI → `default`.
+ * The recommended model of one provider, e.g. `deepseek` → deepseek-flash, a local CLI → `default`.
  *
  * @param provider - Provider to make the default (ModelProvider)
  * @returns Its recommended model (ModelChoice)

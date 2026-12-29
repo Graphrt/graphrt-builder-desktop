@@ -72,7 +72,7 @@ pub(crate) fn recommended_keyed_model(provider: ModelProvider) -> Option<&'stati
 }
 
 /// DeepSeek's OpenAI-compatible endpoint (graphrt's OpenAI client also reads
-/// `deepseek-reasoner`'s `reasoning_content`).
+/// `reasoning_content`, the thinking of `deepseek-flash`).
 const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 
 /// Providers offered on the Welcome and Connections screens. The serialized
@@ -1448,7 +1448,7 @@ mod tests {
 
         store.set_api_key(ModelProvider::Deepseek, SECRET_KEY).unwrap();
         let choice = default_model(&store, &db).unwrap();
-        assert_eq!(choice, ModelChoice { provider: ModelProvider::Deepseek, name: "deepseek-chat".into() });
+        assert_eq!(choice, ModelChoice { provider: ModelProvider::Deepseek, name: "deepseek-flash".into() });
 
         store.set_api_key(ModelProvider::Gemini, SECRET_KEY).unwrap();
         let choice = default_model(&store, &db).unwrap();

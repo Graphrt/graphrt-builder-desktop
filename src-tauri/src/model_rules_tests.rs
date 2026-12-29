@@ -157,3 +157,56 @@ async fn the_fake_openai_server_takes_what_the_app_sends_and_refuses_the_raw_req
     assert!(raw.chat(tool_step()).await.is_err());
     assert!(fitted.chat(tool_step()).await.is_ok());
 }
+
+#[test]
+fn deepseek_flash_with_tools_asks_without_thinking_and_without_tools_keeps_it() {
+    let off = json!({"type": "disabled"});
+    // With tools (a forced one too) thinking goes off, and a reasoning level that would ask for it goes.
+    let with_tools = request("deepseek-flash").with_tools(vec![tool()]).with_extra("reasoning_effort", json!("high"));
+    let sent = fit_request("deepseek", with_tools);
+    assert_eq!(sent.extra["thinking"], off);
+    assert!(sent.extra.get("reasoning_effort").is_none());
+    let forced = request("deepseek-v4-pro").with_tools(vec![tool()]).with_tool_choice(ToolChoice::Required);
+    let sent = fit_request("deepseek", forced);
+    assert_eq!((&sent.extra["thinking"], sent.tool_choice), (&off, Some(ToolChoice::Required)));
+    // Without tools the step thinks as DeepSeek does by default; one that already has thinking off is left alone.
+    assert!(fit_request("deepseek", request("deepseek-flash").with_temperature(0.2)).extra.is_empty());
+    let none = request("deepseek-flash").with_tools(vec![tool()]).with_extra("reasoning_effort", json!("none"));
+    assert_eq!(fit_request("deepseek", none).extra.get("thinking"), None);
+    // The same names elsewhere (an own server, the router) are not DeepSeek's.
+    assert!(fit_request("openai", request("deepseek-flash").with_tools(vec![tool()])).extra.is_empty());
+}
+
+#[test]
+fn the_app_own_requests_to_deepseek_flash_ask_without_thinking() {
+    let sent = fit_app_request("deepseek", request("deepseek-flash").with_max_tokens(200));
+    assert_eq!(sent.extra["thinking"], json!({"type": "disabled"}));
+    // A request that sets its own thinking or level keeps it; other providers are not touched.
+    let own = request("deepseek-flash").with_extra("reasoning_effort", json!("high"));
+    assert!(fit_app_request("deepseek", own).extra.get("thinking").is_none());
+    assert!(fit_app_request("openai", request("gpt-5.4-mini")).extra.is_empty());
+    assert!(fit_app_request("anthropic", request("claude-haiku-5-5")).extra.is_empty());
+    assert_eq!(app_thinking_off("deepseek", "deepseek-v4-pro"), Some(("thinking", json!({"type": "disabled"}))));
+    assert_eq!(app_thinking_off("graphrt", "deepseek-flash"), None);
+}
+
+#[test]
+fn the_fake_deepseek_refuses_what_deepseek_pages_say() {
+    for retired in FAKE_DEEPSEEK_RETIRED {
+        let (status, body) = fake_deepseek_refusal(&json!({"model": retired})).expect("retired");
+        assert_eq!((status, &body["error"]["message"]), (400, &json!("Model Not Exist")));
+    }
+    let tools = json!([{"type": "function", "function": {"name": "lookup"}}]);
+    let forced = json!({"model": "deepseek-flash", "tools": tools, "tool_choice": "required"});
+    assert!(fake_deepseek_refusal(&forced).is_some());
+    let second_turn = json!({"model": "deepseek-flash", "tools": tools, "messages": [
+        {"role": "user", "content": "q"},
+        {"role": "assistant", "content": null, "tool_calls": [{"id": "c1"}]},
+        {"role": "tool", "tool_call_id": "c1", "content": "r"}
+    ]});
+    assert!(fake_deepseek_refusal(&second_turn).is_some(), "no reasoning_content sent back");
+    let mut off = second_turn.clone();
+    off["thinking"] = json!({"type": "disabled"});
+    assert!(fake_deepseek_refusal(&off).is_none());
+    assert!(fake_deepseek_refusal(&json!({"model": "deepseek-flash", "temperature": 0.2})).is_none());
+}

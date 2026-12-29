@@ -11,7 +11,7 @@ const statuses: ProviderStatus[] = [
 
 describe('buildModelOptionGroups', () => {
   it('falls back to recommended models while the lists load, default provider first', () => {
-    const groups = buildModelOptionGroups({ provider: 'deepseek', name: 'deepseek-chat' }, statuses, null)
+    const groups = buildModelOptionGroups({ provider: 'deepseek', name: 'deepseek-flash' }, statuses, null)
     expect(groups.map((group) => group.provider)).toEqual(['deepseek', 'openai'])
     expect(groups[1].choices).toEqual([{ provider: 'openai', name: 'gpt-5.4-mini' }])
     expect(groups.every((group) => group.note === null)).toBe(true)
@@ -20,10 +20,10 @@ describe('buildModelOptionGroups', () => {
   it('lists every reported model and keeps the default selectable', () => {
     const catalog: ProviderModels[] = [
       { provider: 'openai', models: [{ id: 'gpt-4.1', displayName: null }, { id: 'gpt-4o', displayName: null }], error: null },
-      { provider: 'deepseek', models: [{ id: 'deepseek-reasoner', displayName: null }], error: null },
+      { provider: 'deepseek', models: [{ id: 'deepseek-v4-pro', displayName: null }], error: null },
     ]
-    const groups = buildModelOptionGroups({ provider: 'deepseek', name: 'deepseek-chat' }, statuses, catalog)
-    expect(groups[0].choices.map((choice) => choice.name)).toEqual(['deepseek-chat', 'deepseek-reasoner'])
+    const groups = buildModelOptionGroups({ provider: 'deepseek', name: 'deepseek-flash' }, statuses, catalog)
+    expect(groups[0].choices.map((choice) => choice.name)).toEqual(['deepseek-flash', 'deepseek-v4-pro'])
     expect(groups[1].choices.map((choice) => choice.name)).toEqual(['gpt-4.1', 'gpt-4o'])
   })
 

@@ -451,7 +451,7 @@ const sampleModelIdsByProvider: Record<ModelProvider, AvailableModel[]> = {
   openai: listedModels(['gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini', 'gpt-5.4', 'gpt-5.4-mini', 'gpt-6-luna']),
   anthropic: listedModels(['claude-haiku-5-5', 'claude-opus-5-5', 'claude-sonnet-5-5']),
   gemini: listedModels(['gemini-3.8-flash', 'gemini-flash-latest', 'gemini-pro-latest']),
-  deepseek: listedModels(['deepseek-chat', 'deepseek-reasoner']),
+  deepseek: listedModels(['deepseek-flash', 'deepseek-v4-pro']),
   // The connected deployments are listed instead (see `listSampleAvailableModels`).
   'azure-openai': [],
   // The connected model IDs are listed instead (see `listSampleAvailableModels`).

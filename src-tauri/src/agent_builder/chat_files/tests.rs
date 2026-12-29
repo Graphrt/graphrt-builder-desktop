@@ -67,7 +67,7 @@ fn models_that_look_at_pictures_are_told_apart_from_those_that_do_not() {
     assert!(model_sees_pictures(&model(ModelProvider::Gemini, "gemini-2.5-flash")));
     assert!(model_sees_pictures(&model(ModelProvider::Bedrock, "anthropic.claude-3-haiku")));
     assert!(!model_sees_pictures(&model(ModelProvider::Openai, "gpt-3.5-turbo")));
-    assert!(!model_sees_pictures(&model(ModelProvider::Deepseek, "deepseek-chat")));
+    assert!(!model_sees_pictures(&model(ModelProvider::Deepseek, "deepseek-flash")));
     assert!(!model_sees_pictures(&model(ModelProvider::Ollama, "llama3")));
     assert!(!model_sees_pictures(&model(ModelProvider::ClaudeCodeCli, "claude")));
 }
