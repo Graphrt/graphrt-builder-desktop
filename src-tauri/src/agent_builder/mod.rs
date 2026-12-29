@@ -697,15 +697,14 @@ async fn build_core(
             let job = [told.to_owned(), file_structure::example_file_names(&request.example_files).join(" ")].join(" ");
             // Only what the person typed goes to the plugin search, never the file names. An answer given before the
             // build comes first: the search reads the first 300 characters, and the answer names the service. An
-            // answer the app wrote (a step added to an agent that waits) is matched on this computer only.
+            // answer the app wrote (a step added to an agent that waits) never leaves: the description is asked alone.
             let search_text = match &request.answered {
                 Some(answered) if answered.origin == RequestOrigin::Typed => {
-                    Some(format!("{}\n{description}", answered.answer.trim()))
+                    format!("{}\n{description}", answered.answer.trim())
                 }
-                Some(_) => None,
-                None => Some(description.to_owned()),
+                _ => description.to_owned(),
             };
-            let query = search_text.as_deref().map_or(PluginQuery::Local, PluginQuery::Typed);
+            let query = PluginQuery::Typed(&search_text);
             let plugins = crate::plugins::plugin_prompt::for_builder(query, &job, &[]).await;
             let messages = vec![
                 Message::system(prompt::build_system_prompt(&builder.choice, &job)),

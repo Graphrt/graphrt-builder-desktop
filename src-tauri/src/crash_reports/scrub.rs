@@ -94,6 +94,22 @@ impl Scrubber {
     }
 }
 
+/// Only the credentials of `text` replaced: `Bearer` / `Basic` / `token` values, provider keys,
+/// `password=` and similar values, and long random-looking strings. The same patterns as a crash
+/// report, without the folder, account and email parts. Also used by the plugin search
+/// (`plugins::plugin_search::query::condense`), so a key someone types never leaves.
+pub fn without_credentials(text: &str) -> String {
+    let scrubbed = AUTHORIZATION_PATTERN
+        .replace_all(text, |captures: &Captures| format!("{} {REDACTED}", &captures[1]))
+        .into_owned();
+    let scrubbed = PROVIDER_KEY_PATTERN.replace_all(&scrubbed, REDACTED).into_owned();
+    let scrubbed = SECRET_ASSIGNMENT_PATTERN.replace_all(&scrubbed, redact_secret_assignment).into_owned();
+    LONG_TOKEN_PATTERN.replace_all(&scrubbed, redact_if_random_looking).into_owned()
+}
+
+/// The mask [`without_credentials`] writes.
+pub const CREDENTIAL_MASK: &str = REDACTED;
+
 /// The home folder written with either separator, so `C:\Users\x` and `C:/Users/x` both match.
 fn build_home_folder_pattern(home_folder: &str) -> Option<Regex> {
     let separator_agnostic = home_folder.split(['/', '\\']).map(regex::escape).collect::<Vec<_>>().join(r"[\\/]+");

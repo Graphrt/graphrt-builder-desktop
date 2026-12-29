@@ -189,15 +189,27 @@ pub fn sizes_only(calls: &[ModelCall]) -> String {
     }))
 }
 
+/// The mask the second removal writes, one for the original run and one for a candidate. When the
+/// joined text had a secret or a credential line taken out, the router must not see two different
+/// answers as the same (`Token: 111` and `Token: 222` would both read `Token: [redacted]`), so the
+/// two sides get different masks and such a step is kept.
+const ORIGINAL_MASK: &str = "[redacted 1]";
+const CANDIDATE_MASK: &str = "[redacted 2]";
+
+/// `text` with saved secrets and credential lines taken out again, every mask written as `mask`.
+fn scrubbed(rules: &Rules, text: &str, mask: &str) -> String {
+    match rules.scrub_text(text) {
+        Cow::Borrowed(same) => same.to_owned(),
+        Cow::Owned(changed) => {
+            changed.replace(graphrt_core::value::SECRET_MASK, mask).replace(graphrt_record::rules::REDACTED, mask)
+        }
+    }
+}
+
 /// The answer text and the tool calls of a call, with saved secrets taken out again: the recorder
 /// removes them per streamed piece, and joining the pieces can make a split secret whole.
-fn answer_deltas(call: &ModelCall, rules: &Rules) -> Vec<Value> {
-    let scrub = |text: &str| -> String {
-        match rules.scrub_text(text) {
-            Cow::Borrowed(same) => same.to_owned(),
-            Cow::Owned(scrubbed) => scrubbed,
-        }
-    };
+fn answer_deltas(call: &ModelCall, rules: &Rules, mask: &str) -> Vec<Value> {
+    let scrub = |text: &str| scrubbed(rules, text, mask);
     let mut deltas = Vec::new();
     if !call.text.is_empty() {
         deltas.push(json!({"text": scrub(&call.text)}));
@@ -229,7 +241,7 @@ fn comparison_line(call: &ModelCall, rules: &Rules, original: bool) -> Value {
         input
     };
     line.insert("input".into(), Value::Object(input));
-    let mut deltas = answer_deltas(call, rules);
+    let mut deltas = answer_deltas(call, rules, if original { ORIGINAL_MASK } else { CANDIDATE_MASK });
     deltas.extend(call.usage.map(usage_delta));
     line.insert("output".into(), json!({"deltas": deltas}));
     Value::Object(line)
@@ -250,6 +262,16 @@ pub fn candidate_for_comparison(calls: &[ModelCall], model: &str, secrets: &[Str
     lines(calls.iter().filter(|call| same_model(&call.model, model)).map(|call| comparison_line(call, &rules, false)))
 }
 
+/// The removal rules for `secrets`: each value as it is, and as it is written inside a JSON string
+/// (tool arguments and JSON answers write a quote, a backslash or a line break escaped).
 fn scrub_rules(secrets: &[String]) -> Rules {
-    Rules::new(&[], &[]).with_secrets(crate::recordings::secrets_worth_scrubbing(secrets.to_vec()))
+    let mut values = crate::recordings::secrets_worth_scrubbing(secrets.to_vec());
+    let escaped: Vec<String> = values
+        .iter()
+        .filter_map(|value| serde_json::to_string(value).ok())
+        .map(|quoted| quoted[1..quoted.len().saturating_sub(1)].to_owned())
+        .filter(|escaped| !values.contains(escaped))
+        .collect();
+    values.extend(escaped);
+    Rules::new(&[], &[]).with_secrets(values)
 }

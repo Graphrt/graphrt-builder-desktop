@@ -13,6 +13,7 @@ import { ChatResizeHandle } from './ChatResizeHandle'
 import { assistantBlockClassNames, PanelHeader, UserChatBubble } from './ChatBubbles'
 import { describeDraftActivity } from './draftActivity'
 import type { BuilderAskDraft } from './useBuilderAskDraft'
+import { originOf } from './requestOrigin'
 import { CompactDraftStepList } from './DraftPreviewParts'
 import { NodesEditNotice } from './nodes/sync/NodesEditNotice'
 import { SavedChatMessages } from './SavedChatMessages'
@@ -171,30 +172,26 @@ interface ChangeRequestFormProps {
 /** Prompt box at the bottom of the chat column. */
 function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, canChange = true, cannotChangeReason = null }: ChangeRequestFormProps) {
   const [draftRequest, setDraftRequest] = useState('')
-  // A request the app put in the box ("Fix it in chat") holds the error of a run: it stays the app's, also after an
-  // edit, so its words never reach the plugin search on the server. Emptying the box makes the next words typed.
-  const [draftOrigin, setDraftOrigin] = useState<RequestOrigin>('typed')
+  // What the app put in the box ("Fix it in chat") since the last message was sent. It can quote the error of a run,
+  // so a message that still holds it is the app's and never reaches the plugin search on the server, also after an
+  // edit, an undo or a paste. The origin is decided from the text when it is sent ([`originOf`]).
+  const prefillRef = useRef<string | null>(null)
   const promptRef = useRef<HTMLTextAreaElement>(null)
 
   useEffect(() => {
     if (!askDraft) return
     setDraftRequest(askDraft.text)
-    setDraftOrigin('generated')
+    prefillRef.current = askDraft.text
     promptRef.current?.focus()
   }, [askDraft])
-
-  function changeDraft(text: string) {
-    setDraftRequest(text)
-    if (!text.trim()) setDraftOrigin('typed')
-  }
 
   function sendRequest() {
     const trimmedRequest = draftRequest.trim()
     if (!trimmedRequest || isBusy || !canChange || attachments.isChecking) return
     const files = attachments.takeForSending()
-    onSubmitRequest(trimmedRequest, draftOrigin, files.length > 0 ? { attachments: attachmentsRequest(files), chips: chipsOf(files) } : undefined)
+    onSubmitRequest(trimmedRequest, originOf(trimmedRequest, prefillRef.current), files.length > 0 ? { attachments: attachmentsRequest(files), chips: chipsOf(files) } : undefined)
     setDraftRequest('')
-    setDraftOrigin('typed')
+    prefillRef.current = null
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -222,7 +219,7 @@ function ChangeRequestForm({ isBusy, onSubmitRequest, attachments, askDraft, can
             id="prompt"
             rows={2}
             value={draftRequest}
-            onChange={(event) => changeDraft(event.target.value)}
+            onChange={(event) => setDraftRequest(event.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={attachments.handlePaste}
             placeholder={canChange ? messages().builder.describeAChangeLikeSkipPlaces : (cannotChangeReason ?? undefined)}

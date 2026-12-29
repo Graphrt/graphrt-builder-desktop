@@ -18,8 +18,9 @@ export function CostEstimateView({ estimate }: { estimate: CostEstimate }) {
       <p className="m-0 text-[13px] text-muted">{estimate.fromRecording ? t.fromRecording : t.fromDocument}</p>
       {estimate.steps.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px]">
-          {estimate.steps.map((step) => (
-            <li key={step.step} className="flex flex-wrap justify-between gap-2">
+          {estimate.steps.map((step, index) => (
+            // One step can have several rows (one per call).
+            <li key={`${index}-${step.step}`} className="flex flex-wrap justify-between gap-2">
               <span>{t.stepLine(step.step, step.model, step.calls)}</span>
               <span className="text-body">{formatRupiahRange(step.cost.low, step.cost.high)}</span>
             </li>

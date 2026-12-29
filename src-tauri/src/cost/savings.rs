@@ -249,6 +249,18 @@ pub fn recommend_body(original: &Recording, tried: &[(String, Recording)], secre
     json!({"original": for_comparison(&model_calls(original), secrets), "candidates": candidates})
 }
 
+/// The agent as the test runs it: every model step on the candidate, without the backup models
+/// of a step (they could reach a provider the question does not name) and without saving notes to
+/// the agent's memory (the test must leave the agent as it is, as the quality checks do).
+///
+/// # Errors
+/// `Workflow` when the document cannot be read or written.
+pub fn trial_flow(flow_yaml: &str, switches: &[ModelSwitch]) -> AppResult<String> {
+    let switched = with_models(flow_yaml, switches)?;
+    let (without_backups, _) = crate::model_fallbacks::keep_fallbacks(&switched, &|_| false)?;
+    crate::agent_graph::abilities::without_memory_writes(&without_backups)
+}
+
 /// The refusal of a test the person did not agree to.
 pub fn without_consent() -> AppError {
     AppError::InvalidInput(
@@ -290,7 +302,7 @@ pub async fn try_models(trial: Trial<'_>, models: &[String], consent: bool) -> A
             .iter()
             .map(|step| ModelSwitch { node_id: step.clone(), provider: provider.clone(), model: model.clone() })
             .collect();
-        let flow = with_models(trial.flow_yaml, &switches)?;
+        let flow = trial_flow(trial.flow_yaml, &switches)?;
         let copy = scratch.file(index);
         let outcome = match trial.store.begin_trial(trial.run_id, &copy, trial.secrets.clone()) {
             Ok(session) => {

@@ -114,7 +114,7 @@ async fn a_hand_written_web_step_sends_neither_its_title_nor_its_host() {
 }
 
 #[tokio::test]
-async fn a_step_added_to_an_agent_that_waits_for_its_answer_posts_nothing() {
+async fn a_step_added_to_an_agent_that_waits_for_its_answer_posts_only_the_typed_description() {
     let db = Database::open_in_memory().unwrap();
     let job =
         "Pipeline laporan bulanan: ambil data dan kirim laporan PDF ke klien. Jalankan tiap tanggal 1 jam 8 pagi.";
@@ -135,7 +135,9 @@ async fn a_step_added_to_an_agent_that_waits_for_its_answer_posts_nothing() {
         let _ = revise_agent_with_extras(&db, &builder, &waiting.id, instruction, &extras, &|_| {}).await;
     })
     .await;
-    assert!(asked.is_empty(), "{asked:?}");
+    // The typed description of the build is still asked, alone; the app's answer never leaves.
+    assert!(asked.iter().all(|sentence| sentence.as_str() == job), "{asked:?}");
+    assert!(asked.iter().all(|sentence| !sentence.contains("MARK")), "{asked:?}");
 }
 
 #[test]

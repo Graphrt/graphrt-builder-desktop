@@ -456,6 +456,21 @@ describe('BuilderPage', () => {
     })
   })
 
+  it('keeps a prefilled request the app\'s when the box is emptied and the text is pasted back', async () => {
+    const reviseAgentSpy = vi.spyOn(sampleBuilderBackend, 'reviseAgent')
+    const fixRequest = 'The step "Read laporan_gaji.xlsx" failed: column Gaji Pokok not found. Please fix this step.'
+    renderBuilderPage('maps-leads', { [builderAskParam]: fixRequest })
+    await screen.findByText('Write a short message')
+    const prompt = screen.getByLabelText('Describe a change')
+    fireEvent.change(prompt, { target: { value: '' } })
+    fireEvent.change(prompt, { target: { value: fixRequest } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', fixRequest, 'generated', expect.any(Function))
+    await act(async () => {
+      await reviseAgentSpy.mock.results[0].value
+    })
+  })
+
   it('counts a prefilled box the person empties and types again as typed', async () => {
     const reviseAgentSpy = vi.spyOn(sampleBuilderBackend, 'reviseAgent')
     renderBuilderPage('maps-leads', { [builderAskParam]: 'The step "Search Google Maps" failed. Please fix this step.' })

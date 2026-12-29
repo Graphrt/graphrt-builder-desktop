@@ -341,6 +341,148 @@ async fn trying_cheaper_models_without_consent_posts_nothing_and_runs_nothing() 
     assert!(db.list_runs_started_since("1970-01-01T00:00:00Z", Some(&agent.id)).unwrap().is_empty());
 }
 
+#[test]
+fn a_saved_secret_written_escaped_in_json_is_not_sent() {
+    let secret = "pa\"ss\\word-123";
+    let line = r#"{"seq":1,"kind":"model","node":"a","target":"openai","input":{"model":"gpt-5.4"},"output":{"deltas":[{"tool_call":{"index":0,"name":"login","arguments":"{\"value\":\"pa\\\"ss\\\\word-123\"}"}},{"text":"done"}]}}"#;
+    let original = recording_of(&[line]);
+    let body = recommend_body(&original, &[], &[secret.to_owned()]).to_string();
+    assert!(!body.contains("word-123"), "{body}");
+}
+
+#[test]
+fn two_different_answers_that_were_both_cut_do_not_look_the_same_to_the_router() {
+    let answer = |token: &str| {
+        format!(
+            r#"{{"seq":1,"kind":"model","node":"a","target":"openai","input":{{"model":"gpt-5.4"}},"output":{{"deltas":[{{"text":"Token: {token}\nThanks"}}]}}}}"#
+        )
+    };
+    let original = recording_of(&[&answer("111")]);
+    let candidate = recording_of(&[&answer("222").replace("gpt-5.4", "gpt-4o-mini")]);
+    let body = recommend_body(&original, &[("gpt-4o-mini".to_owned(), candidate)], &[]);
+    let text_of = |recording: &Value| -> String {
+        let line: Value = serde_json::from_str(recording.as_str().unwrap().lines().nth(1).unwrap()).unwrap();
+        line["output"]["deltas"][0]["text"].as_str().unwrap().to_owned()
+    };
+    let (original_text, candidate_text) = (text_of(&body["original"]), text_of(&body["candidates"][0]["recording"]));
+    assert!(!original_text.contains("111") && !candidate_text.contains("222"), "{original_text} / {candidate_text}");
+    assert_ne!(original_text, candidate_text);
+}
+
+/// A whole test of cheaper models against fake servers: a scripted model stands in for the provider and the stub
+/// for the router. Returns the posted bodies and how many model calls were made.
+async fn tried(consent: bool) -> (AppResult<super::savings::SavingsAdvice>, Vec<(String, Value)>, usize) {
+    use graphrt_llm::mock::MockModel;
+    use graphrt_llm::{ChatModel, ModelRegistry};
+    use std::sync::Arc;
+    #[derive(Debug)]
+    struct NoSink;
+    impl crate::engine::RunEventSink for NoSink {
+        fn send(&self, _payload: crate::engine::RunEventPayload) {}
+    }
+    #[derive(Debug)]
+    struct FixedModel(Arc<dyn ChatModel>);
+    impl crate::engine::ModelRegistrySource for FixedModel {
+        fn build_registry(
+            &self,
+            _credentials: &crate::credentials::CredentialStore,
+            _db: &crate::storage::Database,
+        ) -> AppResult<ModelRegistry> {
+            Ok(ModelRegistry::new().with("openai", self.0.clone()))
+        }
+    }
+    const SECRET: &str = "SAVEDSECRET-0123456789";
+    let flow = include_str!("../../fixtures/flows/simple_answer.yaml")
+        .replace("name: gpt-4o-mini", "name: gpt-5.4")
+        .replace("You answer clearly in at most three sentences.", "MARKprompt answer the customer.");
+    let recording = [
+        r#"{"graphrt_recording":1,"created_by":"graphrt desktop test"}"#.to_owned(),
+        r#"{"seq":1,"kind":"tool","node":"answer_question","target":"orders/search","input":{"arguments":{"q":"order 7"}},"output":{"text":"MARKtoolresult order 7 ships today","is_error":false}}"#.to_owned(),
+        serde_json::json!({"seq": 2, "kind": "model", "node": "answer_question", "target": "openai",
+            "input": {"model": "gpt-5.4", "max_tokens": 400, "messages": [
+                {"role": "system", "content": [{"type": "text", "text": "MARKprompt answer the customer."}]},
+                {"role": "user", "content": [{"type": "text", "text": "Where is order 7?"}]}]},
+            "output": {"deltas": [{"text": "It ships today."}, {"usage": {"prompt_tokens": 40, "completion_tokens": 5}}]}})
+        .to_string(),
+    ]
+    .join("\n");
+    let dir = tempfile::tempdir().unwrap();
+    let db = Arc::new(crate::storage::Database::open_in_memory().unwrap());
+    let credentials = Arc::new(crate::credentials::CredentialStore::in_memory());
+    credentials.set_api_key(crate::credentials::ModelProvider::Openai, "sk-test-not-real").unwrap();
+    // The saved secret comes in two streamed pieces: the recorder cannot see it, the second removal must.
+    let mut answer = MockModel::text("It ships today. Use SAVEDSECRET-01234");
+    answer.insert(1, graphrt_llm::ChatDelta::Text("56789 to track it.".to_owned()));
+    let model = Arc::new(MockModel::new(vec![answer]));
+    let runs = crate::engine::RunManager::new(db.clone(), credentials, Arc::new(NoSink))
+        .with_model_registry_source(Arc::new(FixedModel(model.clone())));
+    let store = crate::recordings::RecordingStore::new(dir.path());
+    std::fs::create_dir_all(dir.path().join("recordings")).unwrap();
+    // A recording ends every line with a newline: the test appends its new calls after it.
+    std::fs::write(store.file_for("run-1").unwrap(), format!("{recording}\n")).unwrap();
+    let agent = db
+        .create_agent(crate::storage::models::NewAgent {
+            name: "orders".into(),
+            kind: crate::storage::models::AgentKind::Task,
+            description: "test".into(),
+            flow_yaml: flow.clone(),
+        })
+        .unwrap();
+    let stub = Stub::new(vec![advice_answer()]);
+    let trial = Trial {
+        prices: &stub,
+        runs: &runs,
+        store: &store,
+        agent: &agent,
+        flow_yaml: &flow,
+        run_id: "run-1",
+        inputs: json!({"question": "Where is order 7?"}),
+        files_chosen: false,
+        secrets: vec![SECRET.to_owned()],
+    };
+    let result = try_models(trial, &["gpt-4o-mini".to_owned()], consent).await;
+    let asked = stub.asked.lock().unwrap().clone();
+    (result, asked, model.requests().len())
+}
+
+#[tokio::test]
+async fn a_test_of_cheaper_models_posts_no_prompt_tool_result_or_saved_secret() {
+    let (result, asked, model_calls) = tried(true).await;
+    result.unwrap();
+    assert!(model_calls >= 1, "the candidate was called");
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].0, "savings/recommend");
+    let body = asked[0].1.to_string();
+    for kept in ["MARKprompt", "MARKtoolresult", "Where is order 7", "SAVEDSECRET-0123456789"] {
+        assert!(!body.contains(kept), "{kept} must not be sent: {body}");
+    }
+    assert!(body.contains("It ships today."), "the answers are compared: {body}");
+}
+
+#[tokio::test]
+async fn without_consent_the_same_test_calls_no_model_and_posts_nothing() {
+    let (result, asked, model_calls) = tried(false).await;
+    assert!(matches!(result, Err(crate::error::AppError::InvalidInput(_))), "{result:?}");
+    assert_eq!((asked.len(), model_calls), (0, 0));
+}
+
+#[test]
+fn the_test_runs_without_backup_models_and_without_memory_writes() {
+    let flow = include_str!("../../fixtures/flows/simple_answer.yaml").replace(
+        "completion_params: { temperature: 0.2, max_tokens: 400 }",
+        "completion_params: { temperature: 0.2, max_tokens: 400 }\n        fallbacks: [ { provider: anthropic, name: claude-haiku-5-5 } ]",
+    );
+    assert!(flow.contains("fallbacks"));
+    let switches = [crate::agent_graph::node_models::ModelSwitch {
+        node_id: "answer_question".into(),
+        provider: "openai".into(),
+        model: "gpt-4o-mini".into(),
+    }];
+    let trial = super::savings::trial_flow(&flow, &switches).unwrap();
+    assert!(!trial.contains("fallbacks") && !trial.contains("anthropic"), "{trial}");
+    assert!(trial.contains("gpt-4o-mini"));
+}
+
 /// Graphrt Studio reads a missing argument as `null`: a page without `consent` is refused before the command runs.
 #[cfg(all(feature = "studio", not(feature = "desktop")))]
 #[tokio::test]

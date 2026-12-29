@@ -83,12 +83,23 @@ pub(crate) async fn for_builder(query: PluginQuery<'_>, job: &str, used: &[Strin
 /// ([`for_builder`]), the question asked before a build and the check of a step written by hand.
 pub(crate) async fn fitting(query: PluginQuery<'_>, job: &str, k: usize) -> SearchOutcome {
     match (query, active::current_search()) {
-        (PluginQuery::Typed(typed), Some(service)) => service.search_plugins(typed, k).await,
-        _ => {
-            let installed = active::current();
-            let plugins = installed.as_ref().map(|snapshot| snapshot.plugins.as_slice()).unwrap_or_default();
-            let catalog = active::current_catalog();
-            SearchOutcome { hits: local_hits(job, plugins, catalog.as_deref(), k), source: SearchSource::Local }
+        (PluginQuery::Typed(typed), Some(service)) => {
+            let outcome = service.search_plugins(typed, k).await;
+            if outcome.source != SearchSource::Local {
+                return outcome;
+            }
+            // Switched off, offline or skipped: the service matched only the typed words. On this
+            // computer the whole job is matched, as for text the app writes.
+            local_outcome(job, k)
         }
+        _ => local_outcome(job, k),
     }
+}
+
+/// The local word matcher over the whole `job`.
+fn local_outcome(job: &str, k: usize) -> SearchOutcome {
+    let installed = active::current();
+    let plugins = installed.as_ref().map(|snapshot| snapshot.plugins.as_slice()).unwrap_or_default();
+    let catalog = active::current_catalog();
+    SearchOutcome { hits: local_hits(job, plugins, catalog.as_deref(), k), source: SearchSource::Local }
 }

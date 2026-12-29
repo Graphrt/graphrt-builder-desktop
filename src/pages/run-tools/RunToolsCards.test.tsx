@@ -8,7 +8,7 @@ import { sampleCostBackend } from '@/api/sampleBackend/cost'
 import { sampleHealBackend } from '@/api/sampleBackend/heal'
 import type { SavingsPlan } from '@/api/costTypes'
 import { setLocale } from '@/i18n'
-import { CostEstimateCard } from './CostEstimateCard'
+import { CostEstimateCard, CostEstimateView } from './CostEstimateCard'
 import { RunToolsCards } from './RunToolsCards'
 
 function renderTools(runId: string, agentId: string, status: 'done' | 'failed') {
@@ -66,8 +66,9 @@ describe('RunToolsCards', () => {
     const spend = await screen.findByRole('dialog', { name: 'Try cheaper models?' })
     expect(within(spend).getByText(/run this recorded run again on gpt-4o-mini, gpt-5.4-mini, once for each model/)).toBeInTheDocument()
     expect(within(spend).getByText(/OpenAI gets the instructions and the data of the run/)).toBeInTheDocument()
-    expect(within(spend).getByText(/about Rp 40 at most/)).toBeInTheDocument()
-    expect(within(spend).getByText(/steps that send or save run for real with it, for example an email or a message/)).toBeInTheDocument()
+    expect(within(spend).getByText(/Steps that send or save can run for real again, for example an email or a message\. Helper agents always run for real, with their own AI provider/)).toBeInTheDocument()
+    expect(within(spend).getByText(/It uses your AI credit, key or account\. By our estimate it costs about Rp 40 at most, not counting helper agents/)).toBeInTheDocument()
+    expect(within(spend).getByText(/the token counts or the size of the call when there are none/)).toBeInTheDocument()
     expect(within(spend).getByText(/these parts are sent to Graphrt to compare them\. The AI answers of this run and the new ones/)).toBeInTheDocument()
     expect(within(spend).getByText('The instructions, your files and what the tools answered are not sent for this comparison.')).toBeInTheDocument()
     expect(tryModels).not.toHaveBeenCalled()
@@ -86,7 +87,7 @@ describe('RunToolsCards', () => {
   it('says what finding the models sends before the click, and cancelling the question sends and runs nothing', async () => {
     const tryModels = vi.spyOn(sampleCostBackend, 'tryCheaperModels')
     renderTools('maps-leads-0900', 'maps-leads', 'done')
-    expect(await screen.findByText(/To find the models, only model names and the size of each call are sent to Graphrt\. Before any text of the run is sent, you see what it is and decide\./)).toBeInTheDocument()
+    expect(await screen.findByText(/To find the models, only model names and the size of each call are sent to Graphrt\. Before any text of the run is sent, you are told what is sent and to whom, and you decide\./)).toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'See which cheaper models to try' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Try them on this run' }))
     const spend = await screen.findByRole('dialog', { name: 'Try cheaper models?' })
@@ -105,12 +106,39 @@ describe('RunToolsCards', () => {
       await userEvent.click(await screen.findByRole('button', { name: 'Coba pada run ini' }))
       const spend = await screen.findByRole('dialog', { name: 'Coba model yang lebih murah?' })
       expect(within(spend).getByText(/Untuk itu Graphrt Credit menerima petunjuk dan data run ini/)).toBeInTheDocument()
-      expect(within(spend).getByText(/langkah yang mengirim atau menyimpan berjalan sungguhan/)).toBeInTheDocument()
+      expect(within(spend).getByText(/Agent pembantu selalu berjalan sungguhan/)).toBeInTheDocument()
       expect(within(spend).getByText('Petunjuk, file kamu, dan jawaban dari alat tidak dikirim untuk perbandingan ini.')).toBeInTheDocument()
       expect(within(spend).getByRole('button', { name: 'Saya setuju, coba' })).toBeInTheDocument()
     } finally {
       setLocale('en')
     }
+  })
+
+  it('keeps the button off while a test runs, so a second question or test cannot start', async () => {
+    let finish: (advice: Awaited<ReturnType<typeof sampleCostBackend.tryCheaperModels>>) => void = () => {}
+    const tryModels = vi.spyOn(sampleCostBackend, 'tryCheaperModels').mockImplementation(() => new Promise((resolve) => (finish = resolve)))
+    renderTools('maps-leads-0900', 'maps-leads', 'done')
+    await userEvent.click(await screen.findByRole('button', { name: 'See which cheaper models to try' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Try them on this run' }))
+    await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'I agree, try them' }))
+    expect(await screen.findByText('Trying the cheaper models…')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Try them on this run' })).toBeDisabled()
+    await userEvent.click(screen.getByRole('button', { name: 'Try them on this run' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(tryModels).toHaveBeenCalledTimes(1)
+    finish({ runId: 'maps-leads-0900', provider: 'openai', tried: [], leftOut: [], steps: [], savesPerRun: 0 })
+    await waitFor(() => expect(screen.queryByText('Trying the cheaper models…')).not.toBeInTheDocument())
+  })
+
+  it('names an AI command line tool with the AI service behind it, not as on this computer', async () => {
+    const plan = await sampleCostBackend.getSavingsPlan('maps-leads-0900')
+    vi.spyOn(sampleCostBackend, 'getSavingsPlan').mockResolvedValue({ ...plan, provider: 'claude-code-cli' } satisfies SavingsPlan)
+    renderTools('maps-leads-0900', 'maps-leads', 'done')
+    await userEvent.click(await screen.findByRole('button', { name: 'See which cheaper models to try' }))
+    await userEvent.click(await screen.findByRole('button', { name: 'Try them on this run' }))
+    const spend = await screen.findByRole('dialog', { name: 'Try cheaper models?' })
+    expect(within(spend).getByText(/Claude Code and the AI service behind it gets the instructions and the data of the run/)).toBeInTheDocument()
+    expect(within(spend).queryByText(/on this computer/)).not.toBeInTheDocument()
   })
 
   it('shows a proved fix of a failed run as a diff and saves it only when approved', async () => {
@@ -148,6 +176,18 @@ describe('RunToolsCards', () => {
 
 describe('CostEstimateCard', () => {
   beforeEach(() => resetSampleRecordings())
+
+  it('shows two calls of one step as two rows without a React key warning', () => {
+    const consoleError = vi.spyOn(console, 'error')
+    const cost = { low: 1, expected: 2, high: 3 }
+    render(
+      <CostEstimateView
+        estimate={{ fromRecording: true, total: cost, notPriced: [], noModelSteps: false, steps: [{ step: 'write', model: 'gpt-4o-mini', calls: 1, cost }, { step: 'write', model: 'gpt-4o-mini', calls: 1, cost }] }}
+      />,
+    )
+    expect(screen.getAllByText('write · gpt-4o-mini')).toHaveLength(2)
+    expect(consoleError).not.toHaveBeenCalled()
+  })
 
   it('says what is sent before the click, in both languages', () => {
     const english = render(<CostEstimateCard agentId="maps-leads" />)

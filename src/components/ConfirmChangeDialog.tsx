@@ -23,10 +23,10 @@ export function ConfirmChangeDialog({ title, children, confirmLabel, cancelLabel
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      className="fixed inset-0 z-50 box-border flex items-center justify-center overflow-y-auto bg-[rgba(24,24,27,0.45)] p-6"
+      className="fixed inset-0 z-50 box-border flex justify-center overflow-y-auto bg-[rgba(24,24,27,0.45)] p-6"
       onClick={isBusy ? undefined : onCancel}
     >
-      <div className="flex w-full max-w-[520px] flex-col gap-3 rounded-2xl bg-surface p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
+      <div className="m-auto flex w-full max-w-[520px] flex-col gap-3 rounded-2xl bg-surface p-6 shadow-xl" onClick={(event) => event.stopPropagation()}>
         <h2 id={titleId} className="m-0 text-[18px] font-semibold">
           {title}
         </h2>

@@ -31,13 +31,16 @@ static PATH: LazyLock<Regex> = LazyLock::new(|| {
 });
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| pattern(r"\+?\d[\d ().\-]{4,}\d"));
 
-/// The request as it is sent: URLs, email addresses, file paths, long quoted passages and
-/// numbers of six digits or more removed, spaces collapsed, at most [`MAX_QUERY_CHARS`]
+/// The request as it is sent: keys and passwords it recognizes, URLs, email addresses, file paths,
+/// long quoted passages and numbers of six digits or more removed, spaces collapsed, at most [`MAX_QUERY_CHARS`]
 /// characters (cut at a word when it can be). Empty when nothing is left.
 ///
 /// @example `kirim ke budi@mail.com isi /home/budi/data.csv` becomes `kirim ke isi`
 pub(crate) fn condense(text: &str) -> String {
     let text: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    // A key, token or password someone typed: the patterns of the crash reports.
+    let text = crate::crash_reports::scrub::without_credentials(&text)
+        .replace(crate::crash_reports::scrub::CREDENTIAL_MASK, " ");
     let text = LONG_QUOTE.replace_all(&text, " ");
     let text = URL.replace_all(&text, " ");
     let text = EMAIL.replace_all(&text, " ");
@@ -85,6 +88,18 @@ pub(super) fn normalize(condensed: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_or_password_someone_types_is_left_out_of_what_is_sent() {
+        let sent = condense(
+            "Ambil data order tiap pagi pakai api key sk-ant-api03-AbCdEfGhIjKl, password=Rahasia2026 dan Bearer abc123def456",
+        );
+        assert!(sent.starts_with("Ambil data order tiap pagi pakai api key"), "{sent}");
+        for key in ["sk-ant", "AbCdEfGh", "Rahasia2026", "abc123def456"] {
+            assert!(!sent.contains(key), "{key} must not be sent: {sent}");
+        }
+        assert_eq!(condense("Kirim ringkasan penjualan lewat Slack"), "Kirim ringkasan penjualan lewat Slack");
+    }
 
     #[test]
     fn email_url_path_and_number_are_left_out_of_what_is_sent() {
