@@ -70,15 +70,15 @@ export const runTools = defineMessages(
       candidateSkipped: (reason: string) => `Left out: ${reason}`,
       nothingToTry: 'No cheaper model fits the limits, so there is nothing to try.',
       testCost: (expected: string, most: string) =>
-        `By our estimate, trying them costs about ${expected} and at most ${most}, not counting other agents this agent uses.`,
+        `By our estimate, trying them costs about ${expected} and at most ${most}.`,
       tryIt: 'Try them on this run',
       trying: 'Trying the cheaper models…',
       confirmTitle: 'Try cheaper models?',
       confirmBody: (models: string, receiver: string, most: string) =>
-        `Graphrt will run this recorded run again on ${models}, once for each model. The instructions and the data of the run go to ${receiver} for this. It uses your AI credit, key or account. By our estimate it costs about ${most} at most, not counting other agents it uses. The agent itself is not changed.`,
+        `Graphrt will run this recorded run again on ${models}, once for each model. The instructions and the data of the run go to ${receiver} for this. It uses your AI credit, key or account. By our estimate it costs about ${most} at most. The agent itself is not changed.`,
       cliReceiver: (tool: string) => `${tool} and the AI service behind it`,
-      confirmRealSends:
-        'Steps that send or save can run for real again, for example an email or a message. Helper agents always run for real, with their own AI provider. Other agents and services it uses can get data too, as in any run. When the agent stops to ask you, the test of that model ends.',
+      confirmOnlyModels:
+        'Only the AI model is really called. All other steps use what the recorded run got, so nothing is sent or saved, also not by helper agents. If a model writes something else and a step then needs something the recording does not have, or a step waits for your approval, the test of that model stops there.',
       confirmSends:
         'After that, these parts are sent to Graphrt to compare them. The AI answers of this run and the new ones, the tools the AI asked for and what it filled in, the step names, the model names, and the token counts or the size of the call when there are none. They can hold names, figures and text from your files.',
       confirmNotSent: 'The instructions, your files and what the tools answered are not sent for this comparison.',
@@ -90,7 +90,20 @@ export const runTools = defineMessages(
       saves: (saves: string) => `saves about ${saves} per run`,
       totalSaves: (saves: string) => `All the moves together save about ${saves} per run, on this recording.`,
       caveat: 'This is true for the recorded run. Try it on another recording before you move a step that matters.',
-      leftOut: (models: string) => `Could not run the agent with: ${models}`,
+      atStep: (step: string | null) => (step ? `at the step “${step}”` : 'at one of the steps'),
+      modelFinished: (model: string) => `${model} went through the whole run. Nothing was sent.`,
+      modelDifferent: (model: string, at: string) => `${model} wrote something else ${at}, so the test stopped there. Nothing was sent.`,
+      modelApproval: (model: string, at: string) => `${model} stopped ${at}, because that step waits for your approval. Nothing was sent.`,
+      modelHelper: (model: string, at: string) =>
+        `${model} asked a helper agent ${at}. Helper agents are not in the recording, so the test stopped there. Nothing was sent.`,
+      modelOtherModel: (model: string, at: string) => `${model} stopped ${at}, because that step would call another AI model. Nothing was sent.`,
+      modelMemory: (model: string, at: string) => `${model} wanted to save a note ${at}, so the test stopped there. Nothing was saved.`,
+      modelFailed: (model: string, at: string, message: string) => `${model} stopped ${at} with an error: ${message}. Nothing was sent.`,
+      modelCouldNotStart: (model: string, message: string) => `${model} could not run the agent: ${message}. Nothing was sent.`,
+      partlyCompared: 'The steps it finished before that are still compared.',
+      notCompared: 'It finished no AI step, so there is nothing to compare for it.',
+      couldNotPlan: (reason: string) => `Could not look for cheaper models: ${reason}`,
+      couldNotTry: (reason: string) => `Could not try the cheaper models: ${reason}`,
       useModel: 'Use this model',
       applyTitle: 'Change the agent?',
       applyBody: (step: string, from: string, to: string) =>
@@ -196,15 +209,15 @@ export const runTools = defineMessages(
       candidateSkipped: (reason: string) => `Tidak dipakai karena ${reason}`,
       nothingToTry: 'Tidak ada model yang lebih murah yang muat dalam batas, jadi tidak ada yang dicoba.',
       testCost: (expected: string, most: string) =>
-        `Menurut perkiraan kami, mencobanya menghabiskan sekitar ${expected}, paling banyak ${most}, belum termasuk agent lain yang dipakai agent ini.`,
+        `Menurut perkiraan kami, mencobanya menghabiskan sekitar ${expected}, paling banyak ${most}.`,
       tryIt: 'Coba pada run ini',
       trying: 'Mencoba model yang lebih murah…',
       confirmTitle: 'Coba model yang lebih murah?',
       confirmBody: (models: string, receiver: string, most: string) =>
-        `Graphrt akan menjalankan lagi run yang direkam ini dengan ${models}, satu kali untuk tiap model. Untuk itu petunjuk dan data run ini dikirim ke ${receiver}. Ini memakai kredit, kunci, atau akun AI kamu. Menurut perkiraan kami biayanya paling banyak sekitar ${most}, belum termasuk agent lain yang dipakainya. Agent tidak diubah.`,
+        `Graphrt akan menjalankan lagi run yang direkam ini dengan ${models}, satu kali untuk tiap model. Untuk itu petunjuk dan data run ini dikirim ke ${receiver}. Ini memakai kredit, kunci, atau akun AI kamu. Menurut perkiraan kami biayanya paling banyak sekitar ${most}. Agent tidak diubah.`,
       cliReceiver: (tool: string) => `${tool} dan layanan AI di belakangnya`,
-      confirmRealSends:
-        'Langkah yang mengirim atau menyimpan bisa berjalan sungguhan lagi, misalnya email atau pesan. Agent pembantu selalu berjalan sungguhan, dengan penyedia AI miliknya sendiri. Agent dan layanan lain yang dipakai juga bisa menerima data, seperti di run biasa. Kalau agent berhenti untuk bertanya ke kamu, percobaan model itu selesai.',
+      confirmOnlyModels:
+        'Yang benar-benar dipanggil hanya model AI. Langkah lain memakai hasil dari run yang direkam, jadi tidak ada yang dikirim atau disimpan, termasuk oleh agent pembantu. Kalau model menulis hal lain lalu ada langkah yang butuh sesuatu yang tidak ada di rekaman, atau ada langkah yang menunggu persetujuan kamu, percobaan model itu berhenti di situ.',
       confirmSends:
         'Setelah itu bagian berikut dikirim ke Graphrt untuk dibandingkan. Jawaban AI di run ini dan jawaban yang baru, alat yang diminta AI beserta isiannya, nama langkah, nama model, dan jumlah token, atau ukuran panggilannya kalau jumlah token tidak ada. Isinya bisa memuat nama, angka, dan teks dari file kamu.',
       confirmNotSent: 'Petunjuk, file kamu, dan jawaban dari alat tidak dikirim untuk perbandingan ini.',
@@ -216,7 +229,20 @@ export const runTools = defineMessages(
       saves: (saves: string) => `hemat sekitar ${saves} per run`,
       totalSaves: (saves: string) => `Semua perpindahan bersama menghemat sekitar ${saves} per run, pada rekaman ini.`,
       caveat: 'Ini benar untuk run yang direkam. Coba pada rekaman lain sebelum memindahkan langkah yang penting.',
-      leftOut: (models: string) => `Agent tidak bisa dijalankan dengan ${models}`,
+      atStep: (step) => (step ? `di langkah “${step}”` : 'di salah satu langkah'),
+      modelFinished: (model) => `${model} menjalankan seluruh run. Tidak ada yang dikirim.`,
+      modelDifferent: (model, at) => `${model} menulis hal lain ${at}, jadi percobaan berhenti di situ. Tidak ada yang dikirim.`,
+      modelApproval: (model, at) => `${model} berhenti ${at}, karena langkah itu menunggu persetujuan kamu. Tidak ada yang dikirim.`,
+      modelHelper: (model, at) =>
+        `${model} minta bantuan agent pembantu ${at}. Agent pembantu tidak ada di rekaman, jadi percobaan berhenti di situ. Tidak ada yang dikirim.`,
+      modelOtherModel: (model, at) => `${model} berhenti ${at}, karena langkah itu akan memanggil model AI lain. Tidak ada yang dikirim.`,
+      modelMemory: (model, at) => `${model} mau menyimpan catatan ${at}, jadi percobaan berhenti di situ. Tidak ada yang disimpan.`,
+      modelFailed: (model, at, message) => `${model} berhenti ${at} karena error (${message}). Tidak ada yang dikirim.`,
+      modelCouldNotStart: (model, message) => `Agent tidak bisa dijalankan dengan ${model} (${message}). Tidak ada yang dikirim.`,
+      partlyCompared: 'Langkah yang sudah selesai sebelum itu tetap dibandingkan.',
+      notCompared: 'Belum ada langkah AI yang selesai, jadi belum ada yang bisa dibandingkan.',
+      couldNotPlan: (reason) => `Model yang lebih murah tidak bisa dicari (${reason})`,
+      couldNotTry: (reason) => `Model yang lebih murah tidak bisa dicoba (${reason})`,
       useModel: 'Pakai model ini',
       applyTitle: 'Ubah agent?',
       applyBody: (step: string, from: string, to: string) =>

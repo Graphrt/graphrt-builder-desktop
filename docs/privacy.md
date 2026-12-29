@@ -125,14 +125,20 @@ Graphrt Studio the team and the member go along too.
     That provider gets the instructions and data of the run. With Graphrt Credit that goes
     through the router. For an AI command line tool such as Claude Code it is the AI
     service behind the tool.
-  - Calls the recording has with the same input are played from it. Steps that send or
-    save can run for real again, for example an email or a message. When the agent stops
-    to ask you, the test of that model ends.
-  - Helper agents (**Ask other agents for help**) are not part of the recording. They
-    always run for real, with their own AI provider, and can save notes to their own
-    memory. Other agents and services the agent uses can get data too, as in any run.
-  - The test saves no notes to the memory of the agent itself. Its cost is an estimate
-    and does not count other agents it uses.
+  - Only the AI model that is tried is really called. Every other step uses what the
+    recorded run got, or does not run at all: plugin steps, web requests, code, reading
+    documents, Knowledge search and its embedding, tools and MCP tools, other agents used
+    as tools, helper agents (**Ask other agents for help**), chat and notification
+    output, files in the agent's folder and memory. So the test sends nothing, saves
+    nothing and changes nothing, also not through helper agents. A file you gave the run
+    is read from the copy the recorded run already put in the agent's folder.
+  - When the model writes something else and a step then needs something the recording
+    does not have, the test of that model stops at that step. It is not tried again, no
+    error path of the agent runs and the model does not get to try another tool. A step
+    that waits for your approval, a helper agent, another AI model and a note to memory
+    end the test in the same way. The result says for each model where it stopped. The
+    AI answers it gave up to that point are still compared.
+  - Its cost is an estimate.
   - Afterwards the router compares the answers. For that it gets the AI answers of the
     recorded run and of the models tried, the tools the AI asked for and what it filled
     in, the step names, the model names, and the token counts or the size of the call when
@@ -147,7 +153,9 @@ Graphrt Studio the team and the member go along too.
 Versions 0.4.6 to 0.4.13 sent the whole recording of the run (instructions, answers, tool
 results and text from documents, with known secrets removed) with **Estimate the cost**,
 **See which cheaper models to try** and **Try them on this run**, without saying so. The
-test also sent the recordings of the models it tried.
+test also sent the recordings of the models it tried. Up to version 0.4.14 the test ran a
+step for real when the recording did not have it, so it could send a message or save a
+file with the text of the cheaper model, and helper agents always ran for real.
 
 ## Recordings of runs
 

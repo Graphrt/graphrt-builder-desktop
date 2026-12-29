@@ -58,12 +58,28 @@ export interface StepAdvice {
   savesPerRun: number
 }
 
+/** How far the test of one model came. */
+export type TrialOutcome = 'finished' | 'wroteSomethingElse' | 'approval' | 'helperAgent' | 'otherModel' | 'memoryWrite' | 'failed'
+
+/** The test of one model: where it stopped and whether its answers were compared. */
+export interface ModelTrial {
+  model: string
+  outcome: TrialOutcome
+  /** The title of the step where the test stopped, when it stopped at one. */
+  step: string | null
+  /** What went wrong, for `failed`. */
+  message: string | null
+  /** The model answered at least one model step, so its answers went to the comparison. */
+  compared: boolean
+}
+
 export interface SavingsAdvice {
   runId: string
   provider: string
+  /** The models whose answers were compared. */
   tried: string[]
-  /** Models that could not run the agent, with the reason. */
-  leftOut: string[]
+  /** How far the test of each model came. */
+  models: ModelTrial[]
   steps: StepAdvice[]
   savesPerRun: number
 }

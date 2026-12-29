@@ -45,7 +45,7 @@ export const sampleCostBackend = {
       runId,
       provider: 'openai',
       tried: models,
-      leftOut: [],
+      models: models.map((model) => ({ model, outcome: 'finished' as const, step: null, message: null, compared: true })),
       steps: [
         { step: 'write_message', fromModel: 'gpt-5.4', toModel: models[0] ?? 'gpt-4o-mini', switch: true, summary: `move write_message from gpt-5.4 to ${models[0] ?? 'gpt-4o-mini'}: saves Rp 330 per run, same quality on the recorded run`, savesPerRun: 330 },
         { step: 'search_summary', fromModel: 'gpt-5.4', toModel: null, switch: false, summary: 'keep search_summary on gpt-5.4: the answers could not be proven the same', savesPerRun: 0 },
