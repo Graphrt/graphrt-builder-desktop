@@ -262,8 +262,8 @@ pub fn is_thinking_off(value: &Json) -> bool {
 
 /// `request` as `provider` takes it on its model (see the module documentation).
 pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
-    // `thinking` is no OpenAI field (it comes from a DeepSeek step's settings, sent on to an OpenAI backup).
-    if provider == "openai" {
+    // `thinking` is no OpenAI or Azure OpenAI field (it comes from a DeepSeek step's settings, sent on to a backup).
+    if provider == "openai" || provider == "azure-openai" {
         request.extra.remove("thinking");
     }
     let Some(rule) = model_lifecycle::rule_for(provider, &request.model) else { return request };

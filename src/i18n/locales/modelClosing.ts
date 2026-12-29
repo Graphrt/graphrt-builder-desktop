@@ -78,6 +78,8 @@ export const modelClosing = defineMessages(
       `${step}: ${model} thinks before it answers by default. The old model did not, so thinking is turned off and the step works as before.`,
     changeJsonSchema: (step: string, model: string) =>
       `${step}: ${model} takes no JSON schema for a structured answer. On this computer the app asks it for JSON with the schema in the prompt. An online copy sends the schema, so there this step fails.`,
+    changeJsonSchemaWeb: (step: string, model: string) =>
+      `${step}: ${model} takes no JSON schema for a structured answer. In the editor the app asks it for JSON with the schema in the prompt. The published agent sends the schema, so there this step fails.`,
     backupThinks: (step: string, model: string) =>
       `${step}: the backup ${model} thinks before it answers. The old backup did not, and a backup has no settings of its own, so when it steps in its thinking counts in the step’s output limit.`,
     backupChange: (step: string, model: string) =>
@@ -175,6 +177,8 @@ export const modelClosing = defineMessages(
       `Di langkah ${step}, ${model} secara bawaan berpikir dulu sebelum menjawab. Model lama tidak, jadi mode berpikir dimatikan dan langkahnya bekerja seperti sebelumnya.`,
     changeJsonSchema: (step, model) =>
       `Di langkah ${step}, ${model} tidak menerima skema JSON untuk jawaban terstruktur. Di komputer ini aplikasi memintanya menjawab JSON dengan skema di prompt. Salinan online mengirim skemanya, jadi di sana langkah ini gagal.`,
+    changeJsonSchemaWeb: (step, model) =>
+      `Di langkah ${step}, ${model} tidak menerima skema JSON untuk jawaban terstruktur. Di editor aplikasi memintanya menjawab JSON dengan skema di prompt. Agent yang dipublikasikan mengirim skemanya, jadi di sana langkah ini gagal.`,
     backupThinks: (step, model) =>
       `Di langkah ${step}, cadangan ${model} berpikir dulu sebelum menjawab. Cadangan lama tidak, dan cadangan tidak punya pengaturan sendiri, jadi saat dipakai proses berpikirnya ikut dihitung dalam batas output langkah ini.`,
     backupChange: (step, model) =>

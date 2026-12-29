@@ -239,8 +239,14 @@ pub fn replace_closing_models(flow_yaml: &str, today: NaiveDate) -> AppResult<Op
         }
         for moved in moved.iter().filter(|moved| moved.thinking_off && !(kept && moved.place == ModelPlace::Step)) {
             if moved.place == ModelPlace::Backup {
-                // A backup has no settings of its own: it thinks, unless the step's settings say otherwise.
-                if !sets_thinking(&fitted) {
+                // A backup has no settings of its own: it thinks, unless the step's settings say otherwise or this
+                // computer turns it off for the step's tools.
+                let tools_off = node_changes.iter().any(|change| {
+                    change.place == ModelPlace::Backup
+                        && change.model == moved.new
+                        && matches!(change.fix, Fix::TurnThinkingOff { .. })
+                });
+                if !sets_thinking(&fitted) && !tools_off {
                     node_changes.push(change_of(&fitted, moved.place, &moved.provider, &moved.new, Fix::BackupThinks));
                 }
             } else if turn_thinking_off(&mut fitted, moved.place) {

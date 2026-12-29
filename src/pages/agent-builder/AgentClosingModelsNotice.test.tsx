@@ -102,8 +102,16 @@ describe('the note of an agent on a closing model', () => {
     expect(describeSettingChanges(more)).toEqual([
       'Write the answer: deepseek-flash takes no JSON schema for a structured answer. On this computer the app asks it for JSON with the schema in the prompt. An online copy sends the schema, so there this step fails.',
       'Other: the backup deepseek-flash thinks before it answers. The old backup did not, and a backup has no settings of its own, so when it steps in its thinking counts in the step’s output limit.',
-      'Third: the backup my-gpt does not take all of this step’s settings, so it may refuse the call when it steps in.',
+      'Third: the backup my-gpt does not take all of this step’s settings. On this computer the app adjusts them when it steps in. An online copy sends them as they are, so there the backup may refuse the call.',
     ])
+    setHostKindForTests('web')
+    expect(describeSettingChanges([more[0]])).toEqual([
+      'Write the answer: deepseek-flash takes no JSON schema for a structured answer. In the editor the app asks it for JSON with the schema in the prompt. The published agent sends the schema, so there this step fails.',
+    ])
+    setLocale('id')
+    expect(describeSettingChanges([more[0]])[0]).toContain('Agent yang dipublikasikan mengirim skemanya')
+    setLocale('en')
+    setHostKindForTests(null)
     vi.spyOn(lifecycle, 'listClosingModels').mockResolvedValue(answer({ models: [deepseek], settingChanges: changes }))
     const { unmount } = render(
       <MemoryRouter>

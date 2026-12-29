@@ -378,3 +378,12 @@ fn a_deepseek_chat_backup_is_said_to_think_and_an_openai_backup_of_a_step_with_t
     let (_, online) = super::super::model_fit::fit_document(&replaced.flow_yaml);
     assert!(online.iter().any(|change| change.place == ModelPlace::Backup && change.model == "my-gpt"), "{online:?}");
 }
+
+#[test]
+fn a_deepseek_chat_backup_of_a_tool_step_is_not_said_to_think() {
+    // With tools this computer turns the backup's thinking off: only that line, not that it thinks.
+    let flow = "version: \"1\"\nname: tools\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - id: ask\n      type: agent\n      title: Ask\n      model: { provider: openai, name: gpt-5.4-mini, fallbacks: [ { provider: deepseek, name: deepseek-chat } ] }\n      query: Go\n      tools: [\"agents/helper\"]\n    - { id: end, type: end }\n  edges:\n    - { source: start, target: ask }\n    - { source: ask, target: end }\n";
+    let replaced = replace_closing_models(flow, day("2026-12-29")).unwrap().expect("listed");
+    let fixes: Vec<(&ModelPlace, &Fix)> = replaced.changes.iter().map(|change| (&change.place, &change.fix)).collect();
+    assert_eq!(fixes, [(&ModelPlace::Backup, &Fix::TurnThinkingOff { tools: true })]);
+}

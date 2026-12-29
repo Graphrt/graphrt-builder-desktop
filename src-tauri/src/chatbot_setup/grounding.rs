@@ -113,9 +113,23 @@ pub fn ground_replies(workflow: &mut Workflow, namespace: &str) -> Vec<String> {
         }
         let mut customer = start_inputs.clone();
         customer.push(json!(["sys", "query"]));
-        let confirm = confirm_mode(node.config.get("model"), namespace == super::overlay::ENV_NAMESPACE);
+        let online = namespace == super::overlay::ENV_NAMESPACE;
+        let mut confirm = confirm_mode(node.config.get("model"), online);
         if confirm == "model" {
-            confirm_without_thinking(&mut node.config);
+            if let Some((key, value)) = check_without_thinking(&node.config) {
+                if online && has_backup_without_thinking_field(&node.config) {
+                    // Online nothing leaves `thinking` out of an OpenAI or Azure OpenAI backup's request: no check
+                    // rather than a refused backup.
+                    confirm = "off";
+                } else if let Some(Json::Object(params)) = node
+                    .config
+                    .get_mut("model")
+                    .and_then(Json::as_object_mut)
+                    .map(|model| model.entry("completion_params").or_insert_with(|| json!({})))
+                {
+                    params.insert(key.to_owned(), value);
+                }
+            }
         }
         node.config.insert(
             "grounding".into(),
@@ -134,18 +148,31 @@ pub fn ground_replies(workflow: &mut Workflow, namespace: &str) -> Vec<String> {
 /// graphrt asks the step's own model, with its settings, to confirm doubted sentences in 30 to 128 tokens
 /// (`14 * sentences + 16`). A model that thinks by default (deepseek-flash) spends them on thinking and confirms nothing,
 /// so the overlay's copy of the step asks without thinking where the model's rule says how (`model_rules::app_thinking_off`),
-/// unless the step sets thinking or a reasoning level itself. The saved agent is not changed.
-fn confirm_without_thinking(config: &mut serde_json::Map<String, Json>) {
-    let Some(Json::Object(model)) = config.get_mut("model") else { return };
+/// unless the step sets thinking or a reasoning level itself. The saved agent is not changed. Online, with an OpenAI or
+/// Azure OpenAI backup, the check is off instead (see [`ground_replies`]).
+fn check_without_thinking(config: &serde_json::Map<String, Json>) -> Option<(&'static str, Json)> {
+    let model = config.get("model")?.as_object()?;
     let text = |field: &str| model.get(field).and_then(Json::as_str).map(str::to_owned);
-    let (Some(provider), Some(name)) = (text("provider"), text("name")) else { return };
-    let Some((key, value)) = crate::model_rules::app_thinking_off(&provider, &name) else { return };
-    let params = model.entry("completion_params").or_insert_with(|| Json::Object(serde_json::Map::new()));
-    let Json::Object(params) = params else { return };
-    if ["thinking", "reasoning_effort", "effort"].iter().any(|own| params.contains_key(*own)) {
-        return;
-    }
-    params.insert(key.to_owned(), value);
+    let (provider, name) = (text("provider")?, text("name")?);
+    let off = crate::model_rules::app_thinking_off(&provider, &name)?;
+    let sets_its_own = match model.get("completion_params") {
+        None => false,
+        Some(Json::Object(params)) => {
+            ["thinking", "reasoning_effort", "effort"].iter().any(|own| params.contains_key(*own))
+        }
+        Some(_) => true,
+    };
+    (!sets_its_own).then_some(off)
+}
+
+/// The step has an OpenAI or Azure OpenAI backup, which graphrt sends the step's `thinking` to and which does not
+/// know it.
+fn has_backup_without_thinking_field(config: &serde_json::Map<String, Json>) -> bool {
+    config.get("model").and_then(|model| model.get("fallbacks")).and_then(Json::as_array).is_some_and(|backups| {
+        backups
+            .iter()
+            .any(|backup| matches!(backup.get("provider").and_then(Json::as_str), Some("openai" | "azure-openai")))
+    })
 }
 
 /// Whether the step's model is asked about sentences the words check left out (graphrt's
@@ -526,6 +553,19 @@ graph:
             );
             let (_, document) = grounded(&on("provider: openai, name: gpt-5.4-mini }"), namespace);
             assert!(step(&document, "write_reply")["model"].get("completion_params").is_none());
+        }
+        // Online an OpenAI or Azure OpenAI backup would get `thinking`, which it does not know: no check there.
+        for backup in ["openai", "azure-openai"] {
+            let flow = on(&format!(
+                "provider: deepseek, name: deepseek-flash, fallbacks: [ {{ provider: {backup}, name: gpt-5.4-mini }} ] }}"
+            ));
+            let (_, document) = grounded(&flow, "env");
+            let reply = step(&document, "write_reply");
+            assert_eq!(reply["grounding"]["confirm"], "off", "{backup}");
+            assert!(reply["model"].get("completion_params").is_none(), "{backup}");
+            // On this computer the backup's request leaves it out (`model_rules::fit_request`): the check stays.
+            let (_, document) = grounded(&flow, "sys");
+            assert_eq!(step(&document, "write_reply")["grounding"]["confirm"], "model", "{backup}");
         }
         // The saved text is only read: the overlay works on its own copy.
         let flow = on("provider: deepseek, name: deepseek-flash }");

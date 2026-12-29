@@ -229,8 +229,14 @@ fn fit_step_model(node: &mut NodeDoc, places: &[ModelPlace], changes: &mut Vec<F
     let Some((provider, name)) = named(model) else { return };
     let params = params_of(model);
     let settings = settings_of(ModelPlace::Step, &kind, &config, &params);
-    let fixes =
+    let mut fixes =
         if places.contains(&ModelPlace::Step) { fixes_for(&provider, &name, &settings, &params) } else { Vec::new() };
+    // A step moved by hand from DeepSeek (thinking off from the switch) to OpenAI keeps `thinking`, which neither
+    // OpenAI nor Azure OpenAI knows: this computer leaves it out of each request, the online copy leaves it out here.
+    let foreign_thinking = (provider == "openai" || provider == "azure-openai") && params.contains_key("thinking");
+    if places.contains(&ModelPlace::Step) && foreign_thinking && !fixes.contains(&Fix::RemoveThinkingOff) {
+        fixes.push(Fix::RemoveThinkingOff);
+    }
     let reads_text = apply(model, &fixes);
     let backups: Vec<(String, String)> = model
         .get("fallbacks")

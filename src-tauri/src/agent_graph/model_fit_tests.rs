@@ -197,3 +197,16 @@ fn a_step_moved_to_gpt_6_luna_and_back_has_no_leftover_setting() {
         );
     }
 }
+
+#[test]
+fn a_step_moved_by_hand_to_openai_or_azure_leaves_thinking_out_of_the_online_copy() {
+    for provider in ["openai", "azure-openai"] {
+        let flow = format!(
+            "version: \"1\"\nname: moved\ngraph:\n  nodes:\n    - {{ id: start, type: start }}\n    - id: write\n      type: llm\n      title: Write\n      model: {{ provider: {provider}, name: gpt-5.4-mini, completion_params: {{ temperature: 0.2, thinking: {{ type: disabled }} }} }}\n      prompt_template:\n        - {{ role: user, text: hi }}\n    - {{ id: end, type: end }}\n  edges:\n    - {{ source: start, target: write }}\n    - {{ source: write, target: end }}\n"
+        );
+        let (copy, changes) = fit_document(&flow);
+        assert!(!copy.contains("thinking") && copy.contains("temperature: 0.2"), "{provider}: {copy}");
+        assert_eq!(changes.len(), 1, "{changes:?}");
+        assert_eq!((changes[0].place, &changes[0].fix), (ModelPlace::Step, &Fix::RemoveThinkingOff));
+    }
+}

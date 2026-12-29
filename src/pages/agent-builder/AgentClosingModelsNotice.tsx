@@ -77,11 +77,7 @@ export function describeSettingChange(change: SettingChange): string {
   const step = place && change.place !== 'backup' ? t.stepWithPlace(name, place) : name
   // Nothing on this computer rewrites a prompt that ends with an Assistant message, so that backup gets the plain text.
   if (change.place === 'backup' && change.fix.fix === 'backupThinks') return t.backupThinks(step, change.model)
-  // This computer does not adjust an Azure OpenAI backup's settings.
-  if (change.place === 'backup')
-    return getHost().kind === 'web' || change.fix.fix === 'endsWithAssistant' || change.provider === 'azure-openai'
-      ? t.backupChangeWeb(step, change.model)
-      : t.backupChange(step, change.model)
+  if (change.place === 'backup') return getHost().kind === 'web' || change.fix.fix === 'endsWithAssistant' ? t.backupChangeWeb(step, change.model) : t.backupChange(step, change.model)
   const fix = change.fix
   switch (fix.fix) {
     case 'removeSampling':
@@ -104,7 +100,7 @@ export function describeSettingChange(change: SettingChange): string {
     case 'turnThinkingOff':
       return fix.tools ? t.changeThinkingOffTools(step, change.model) : t.changeThinkingOffKept(step, change.model)
     case 'jsonSchemaAsJsonObject':
-      return t.changeJsonSchema(step, change.model)
+      return getHost().kind === 'web' ? t.changeJsonSchemaWeb(step, change.model) : t.changeJsonSchema(step, change.model)
     case 'backupThinks':
       return t.backupThinks(step, change.model)
   }

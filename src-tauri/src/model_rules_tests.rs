@@ -237,3 +237,11 @@ fn deepseek_gets_json_object_with_the_schema_in_the_prompt_and_openai_never_gets
         assert!(fit_request("openai", backup).extra.get("thinking").is_none(), "{model}");
     }
 }
+
+#[test]
+fn azure_openai_never_gets_thinking_and_nothing_else_changes() {
+    let backup = request("my-gpt-deployment").with_extra("thinking", json!({"type": "disabled"})).with_temperature(0.3);
+    let sent = fit_request("azure-openai", backup);
+    assert!(sent.extra.get("thinking").is_none());
+    assert_eq!(sent.temperature, Some(0.3));
+}

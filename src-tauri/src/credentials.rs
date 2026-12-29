@@ -1044,7 +1044,9 @@ pub fn build_model_registry(store: &CredentialStore, db: &Database) -> AppResult
         }
     }
     if let Some((settings, api_key)) = azure_openai_connection(store, db)? {
-        registry.add(ModelProvider::AzureOpenai.registry_name(), settings.chat_model(api_key)?);
+        // No rule names an Azure deployment; the wrapper leaves out what Azure does not know (`model_rules`).
+        let provider = ModelProvider::AzureOpenai.registry_name();
+        registry.add(provider, crate::model_rules::RuleFittedModel::around(provider, settings.chat_model(api_key)?));
     }
     if let Some((settings, secret)) = bedrock_connection(store, db)? {
         registry.add(ModelProvider::Bedrock.registry_name(), settings.chat_model(secret)?);

@@ -4,7 +4,7 @@ import { useProviderStatuses } from '@/hooks/useProviderStatuses'
 import { toModelSelectGroups } from '@/components/modelSelectGroups'
 import { buildModelOptionGroups, modelChoiceKey } from '@/lib/modelChoices'
 import { BackupModelsField } from './BackupModelsField'
-import { readConfigNumber, readConfigObject, readConfigText, type ConfigPath } from './configPaths'
+import { readConfigNumber, readConfigObject, readConfigText, type ConfigPath, type JsonObject } from './configPaths'
 import { Field, inputClassName, NumberInput } from './fields'
 import { useInspector } from './InspectorContext'
 import { messages } from '@/i18n'
@@ -21,6 +21,20 @@ interface ModelFieldProps {
   path?: ConfigPath
   /** Also show temperature and max tokens (`completion_params`). */
   showParams?: boolean
+}
+
+/**
+ * `model` on `provider/name`. On another provider the `thinking` setting goes: it is DeepSeek's and Anthropic's
+ * word (the one-click switch writes it for a step that was on deepseek-chat), and OpenAI does not know it.
+ */
+export function withProvider(model: JsonObject, provider: string, name: string): JsonObject {
+  const next: JsonObject = { ...model, provider, name }
+  const params = model.completion_params
+  if (provider === model.provider || typeof params !== 'object' || params === null || Array.isArray(params) || !('thinking' in params)) return next
+  const { thinking: _thinking, ...rest } = params
+  if (Object.keys(rest).length > 0) next.completion_params = rest
+  else delete next.completion_params
+  return next
 }
 
 export function ModelField({ path = ['model'], showParams = false }: ModelFieldProps) {
@@ -40,7 +54,7 @@ export function ModelField({ path = ['model'], showParams = false }: ModelFieldP
     if (separator < 0) return
     const nextProvider = key.slice(0, separator)
     const nextName = key.slice(separator + 1)
-    setConfigValue(path, { ...model, provider: nextProvider, name: nextName }, messages().nodes.setTheModelToNextname(nextName))
+    setConfigValue(path, withProvider(model, nextProvider, nextName), messages().nodes.setTheModelToNextname(nextName))
   }
   const setParam = (param: string, value: number | null, what: string) => {
     const params = readConfigObject(model, ['completion_params'])
