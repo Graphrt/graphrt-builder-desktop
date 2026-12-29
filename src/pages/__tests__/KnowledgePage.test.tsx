@@ -32,7 +32,7 @@ describe('KnowledgePage', () => {
 
   it('says the knowledge is stored on this computer in the desktop app', async () => {
     renderKnowledge()
-    expect(await screen.findByText(/Everything is indexed and stored on this computer/)).toBeInTheDocument()
+    expect(await screen.findByText(/It is stored on this computer\. With an OpenAI or Azure OpenAI embedding model, the text and the questions are sent there/)).toBeInTheDocument()
   })
 
   it("says the knowledge is stored in the team's Studio on Graphrt Studio, not on this computer", async () => {
@@ -40,7 +40,7 @@ describe('KnowledgePage', () => {
     vi.spyOn(webHost, 'invoke').mockRejectedValue(new Error('no team server in this test'))
     vi.spyOn(webHost, 'listen').mockResolvedValue(() => {})
     renderKnowledge()
-    expect(await screen.findByText(/Everything is indexed and stored in your team's Studio/)).toBeInTheDocument()
+    expect(await screen.findByText(/stored in your team's Studio, on a server Graphrt runs for your team/)).toBeInTheDocument()
     expect(screen.queryByText(/on this computer/)).not.toBeInTheDocument()
   })
 

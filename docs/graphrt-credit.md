@@ -5,7 +5,8 @@ Graphrt router instead of an AI key of their own. Own keys, Amazon Bedrock inclu
 they are and never go through the router.
 
 Prices are the exception: **Estimate the cost** and the comparison of cheaper models get their prices
-from the router, also for an agent on your own key. See [privacy.md](privacy.md) for what they send.
+from the router, also for an agent on your own key. After you agree, the comparison also sends the AI
+answers of the run to the router. See [privacy.md](privacy.md) for what they send.
 
 ## What a person sees
 
@@ -25,8 +26,9 @@ from the router, also for an agent on your own key. See [privacy.md](privacy.md)
     Connections, changes nothing).
   - `confirm_required`: "this step will use a lot of credit", with **Yes, use the credit** or **Cancel**.
     Yes marks the next request with `x-graphrt-confirm: 1`; the person then repeats the step.
-- A published (online) agent cannot use Graphrt Credit yet: the token stays on this computer or server.
-  Put it online offers to switch the agent to a connected key.
+- In the desktop app a published (online) agent cannot use Graphrt Credit: the token stays on this
+  computer, and Put it online offers to switch the agent to a connected key. In Graphrt Studio a published
+  agent can use it: the team's router token is copied to the online copy.
 
 ## What the router does (checked against its published API)
 

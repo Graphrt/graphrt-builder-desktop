@@ -1,52 +1,70 @@
 # Privacy and crash reports
 
 Graphrt Desktop sends no telemetry. Agents, runs, recordings, keys and settings are saved
-on your computer. This page says what leaves it, when, and where it goes. In Graphrt
-Studio the app runs on a server of your team, and "your computer" on this page means that
-server.
+on your computer. This page says what leaves it, when, and where it goes.
+
+In hosted Graphrt Studio the app runs on a server that Graphrt runs for your team, so
+agents, runs, recordings, documents and keys are stored there by Graphrt. On this page
+"your computer" then means that server.
 
 ## What leaves your computer
 
 - **AI models**: what your agents and the builder ask goes to the AI provider you
   connected. With Graphrt Credit it goes through the Graphrt router (`api.graphrt.com`),
-  see [graphrt-credit.md](graphrt-credit.md). With Ollama it stays on your computer.
+  see [graphrt-credit.md](graphrt-credit.md). With Ollama on your computer and a model you
+  downloaded, it stays on your computer. Ollama's cloud models, and an Ollama address on
+  another machine, send it there.
+- **Documents in Knowledge**: a knowledge base with an OpenAI or Azure OpenAI embedding
+  model sends the text of its documents there to index them, and each question to search
+  them. A new knowledge base uses OpenAI when an OpenAI key is saved. With the embedding
+  model on this computer nothing leaves.
 - **Sites, apps and plugins**: an agent sends them what its steps say.
 - **What you share yourself**: an agent you put online, push to GitHub or share with a
   team. A shared agent (its name, description, steps and layout) is kept in step on the
   team server, which is Graphrt's hosted server unless your company runs its own, see
   [teams.md](teams.md).
+- **Updates, downloads and sign in**: the app asks `github.com` for a new version when it
+  starts and every four hours. It downloads plugins from the addresses the plugin catalog
+  names and the plugin runtime from `nodejs.org`, and the Graphrt sign in goes to
+  `collab.graphrt.com`. These requests carry no text from your agents.
 - **Graphrt services**, described below: the plugin search of the builder, the search box
-  on the Plugins page, prices and the comparison of cheaper models.
+  on the Plugins page, prices and the comparison of cheaper models, and the check for
+  harmful plugins.
 
 ## Plugin search in the builder
 
 When you describe an agent or type a change in the chat, the builder looks for plugins
-that fit. It asks the Graphrt marketplace service (`plugins.graphrt.com`). Only words you
-typed go there:
+that fit. It asks the Graphrt marketplace service (`plugins.graphrt.com`). This text goes
+there:
 
-- the description you typed on **New agent**, and your answer when the builder asked a
-  question before it built the agent
+- the description on **New agent**, typed by you or filled in from a template you picked,
+  and your answer when the builder asked a question before it built the agent
 - a chat message you typed, also when files are attached to it. Only the message goes,
   not the saved description of the agent
 
+In Graphrt Studio, a description an AI assistant writes for you through its connector is
+sent in the same way.
+
 Before it leaves the computer, the text is cut to 300 characters, and Graphrt takes out
-what it recognizes as web addresses (starting with `https://` or `www.`), email
-addresses, file paths, numbers of six digits or more and quoted passages longer than 40
-characters. Everything else you typed is sent as you typed it, also a file name, a short
-number or the name of a customer. When some plugins exist only as a pre-release, the same
-text is sent twice, once for each list. One build can ask more than once, for example
-for the question before the build and then for the build itself. The request also says
-how many plugins it wants, the release channel, the platform and the app version.
+what it recognizes as keys and passwords, web addresses (starting with `https://` or
+`www.`), email addresses, file paths, numbers of six digits or more and quoted passages
+longer than 40 characters. Everything else is sent as it is written, also a file name, a
+short number or the name of a customer. When some plugins exist only as a pre-release,
+the same text is sent twice, once for each list. One build can ask more than once, for
+example for the question before the build and then for the build itself. The request also
+says how many plugins it wants, the release channel, the platform and the app version.
 
 What is not sent: the files you attach, their names and what is in them, workflow inputs,
-run results, keys and secrets, the list of your installed plugins, and any user id.
+run results, the keys and secrets saved in the app, the list of your installed plugins,
+and any user id.
 
-Text the app writes itself never goes to this service. That covers the repair after a
-failed test run, the repair after the comparison with an example result, the fix after
-the check against your request, a step or team member added with a button, the check of
-a step that calls a web service without a plugin, and a message the app put in the chat
-box for you (**Fix it in chat** and the like) until you empty the box. For these the
-builder matches words against the plugins on this computer and the saved catalog.
+These requests of the app never go to this service: the repair after a failed test run,
+the repair after the comparison with an example result, the fix after the check against
+your request, a step or team member added with a button, the check of a step that calls a
+web service without a plugin, and a message the app put in the chat box for you (**Fix it
+in chat** and the like). A message still counts as the app's when it holds a run of four
+words of that text, also after you changed it. For these the builder matches words
+against the plugins on this computer and the saved catalog.
 
 What happens to it on the other side:
 
@@ -69,6 +87,11 @@ cannot be reached. The plugin catalog itself is still downloaded from
 `plugins.graphrt.com` when the builder works. That request carries no text from you.
 Graphrt Studio has no switch for this in the app.
 
+Older versions sent more. Versions 0.3.4 to 0.4.13 also sent the saved description of the
+agent with each chat change, and a message the app put in the chat box. From 0.4.4 the
+repair after a failed test run sent a piece of its error message, and from 0.4.10 the
+check of a step written by hand sent the step title the AI wrote and the name of its host.
+
 ## The search box on the Plugins page
 
 The search box on the **Plugins** page is separate. The words you type there go to
@@ -90,36 +113,47 @@ Graphrt Studio the team and the member go along too.
   called. Instructions, answers, inputs, files, tool results and step names are not sent.
 - **See which cheaper models to try** sends the same names and sizes, the most the test
   may cost and how many models to try.
-- **Try them on this run** first shows what will be sent and to whom, and runs only after
-  you agree, every time. Then the chosen models do the work of the run again. Every step
-  that calls a model is moved to the AI provider of the first model call of the recorded
-  run, which the question names, and that provider gets the instructions and data of the
-  run, as in any run. With Graphrt Credit that goes through the router. When a cheaper model writes something
-  else, steps that send or save run for real with the new text, for example an email or a
-  message. Afterwards the router compares the answers. For that it gets the AI answers of
-  the recorded run and of the models tried, the tools the AI asked for and what it filled
-  in, the step names, the model names and the token counts. The answers can hold names,
-  figures and text from your files. It does not get the instructions, the inputs, the
-  files or what the tools answered for this comparison. Before they are sent, the saved
-  secrets of 8 characters or more that Graphrt recognizes are taken out of the answers
-  and the tool calls once more.
+- **Try them on this run** first says what will be sent and to whom, and runs only after
+  you agree, every time. Then the chosen models do the work of the run again:
+  - Every step of the agent that calls a model is moved to the AI provider of the first
+    model call of the recorded run, which the question names, without its backup models.
+    That provider gets the instructions and data of the run. With Graphrt Credit that goes
+    through the router. For an AI command line tool such as Claude Code it is the AI
+    service behind the tool.
+  - Calls the recording has with the same input are played from it. Steps that send or
+    save can run for real again, for example an email or a message.
+  - Helper agents (**Ask other agents for help**) are not part of the recording. They
+    always run for real, with their own AI provider. Other agents and services the agent
+    uses can get data too, as in any run.
+  - The test saves no notes to the memory of the agent. Its cost is an estimate and does
+    not count helper agents.
+  - Afterwards the router compares the answers. For that it gets the AI answers of the
+    recorded run and of the models tried, the tools the AI asked for and what it filled
+    in, the step names, the model names, and the token counts or the size of the call when
+    there are none. The answers can hold names, figures and text from your files. It does
+    not get the instructions, the inputs, the files or what the tools answered for this
+    comparison. Before they are sent, the saved secrets of 8 characters or more that this
+    agent uses (**Connections > Secrets**, named in the agent) are taken out of the answers
+    and the tool calls once more. Settings saved for plugins are not covered by this.
 - For an agent on Graphrt Credit the app asks for the price of a model it does not know
   yet, before a run or before it goes online. Only the name of the model is sent.
 
 Versions 0.4.6 to 0.4.13 sent the whole recording of the run (instructions, answers, tool
-results and text from documents, with known secrets removed) with **Estimate the cost**
-and with **See which cheaper models to try**, without saying so.
+results and text from documents, with known secrets removed) with **Estimate the cost**,
+**See which cheaper models to try** and **Try them on this run**, without saying so. The
+test also sent the recordings of the models it tried.
 
 ## Recordings of runs
 
 A recording keeps what a run asked the AI models and the tools and what came back. It is
 off by default (**Settings > Privacy and data > Keep a recording of every run**), and you
 can also record one run. Recordings are saved in `recordings/` in the app data folder.
-When a recording is written, keys and tokens Graphrt recognizes, and the saved secrets of
-8 characters or more, are removed. Text from a recording leaves your computer in two
-cases: the comparison of cheaper models above, after you agree, and **Look for a fix** on
-a failed run, which sends the steps of the agent, the error and up to six short samples of
-the data of the run to your AI model.
+When a recording is written, keys and tokens Graphrt recognizes are removed, and so are
+the saved secrets of 8 characters or more that the agent names (**Connections >
+Secrets**). Settings saved for plugins are not covered by this. Text from a recording
+leaves your computer in two cases: the comparison of cheaper models above, after you
+agree, and **Look for a fix** on a failed run, which sends the steps of the agent, the
+error and up to six short samples of the data of the run to your AI model.
 
 ## The check for harmful plugins
 
