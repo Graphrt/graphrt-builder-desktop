@@ -18,8 +18,9 @@ export function CostEstimateView({ estimate }: { estimate: CostEstimate }) {
       <p className="m-0 text-[13px] text-muted">{estimate.fromRecording ? t.fromRecording : t.fromDocument}</p>
       {estimate.steps.length > 0 && (
         <ul className="m-0 flex list-none flex-col gap-1 p-0 text-[13px]">
-          {estimate.steps.map((step) => (
-            <li key={step.step} className="flex flex-wrap justify-between gap-2">
+          {estimate.steps.map((step, index) => (
+            // One step can have several rows (one per call).
+            <li key={`${index}-${step.step}`} className="flex flex-wrap justify-between gap-2">
               <span>{t.stepLine(step.step, step.model, step.calls)}</span>
               <span className="text-body">{formatRupiahRange(step.cost.low, step.cost.high)}</span>
             </li>
@@ -36,6 +37,7 @@ export function CostEstimateView({ estimate }: { estimate: CostEstimate }) {
  * Before a run, on the agent's test screen: what one run is expected to cost in rupiah. It asks
  * the Graphrt price list only when the person presses the button, and uses the newest recorded
  * run of the agent when there is one (a far better figure than a guess from the instructions).
+ * What is sent (model names and the size of each call) is said before the click and stays shown.
  */
 export function CostEstimateCard({ agentId }: { agentId: string }) {
   const t = useT().runTools.cost
@@ -70,6 +72,7 @@ export function CostEstimateCard({ agentId }: { agentId: string }) {
           </Button>
         </div>
       )}
+      <p className="m-0 text-[13px] text-muted">{t.sends}</p>
       {error && (
         <p role="alert" className="m-0 text-[13px] text-danger">
           {t.couldNot(error.message)}

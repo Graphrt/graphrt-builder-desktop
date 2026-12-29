@@ -693,3 +693,76 @@ async fn a_test_run_says_no_to_an_agent_s_tool_that_asks_first_and_goes_on() {
         Some("Read the invoices")
     );
 }
+
+/// Item 773: the repair after a failed test is written by the app from the error of the run, which can quote a file
+/// name, a column or a cell value. A real test run that fails and asks the builder to fix it (through a fake router,
+/// no real model) posts nothing to the plugin search on the server.
+#[tokio::test]
+async fn the_repair_after_a_failed_test_posts_nothing_to_the_plugin_search() {
+    use crate::conversations::channels::fake_http::{FakeResponse, FakeServer};
+    use crate::credentials::{CredentialStore, ModelProvider};
+    use crate::storage::models::{AgentKind, NewAgent};
+    use crate::storage::Database;
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    let (fixture, service) = crate::plugins::tests::plugin_search::published_search_service();
+    crate::plugins::active::publish_search(Some(service));
+    let stream = |text: &str| {
+        let chunk = serde_json::json!({"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": "stop"}]});
+        FakeResponse::bytes(200, "text/event-stream", format!("data: {chunk}\n\ndata: [DONE]\n\n").into_bytes())
+    };
+    let server =
+        FakeServer::start(move |_request| stream("I looked at it, nothing in the steps needs to change.")).await;
+    let db = Database::open_in_memory().unwrap();
+    db.set_setting(crate::graphrt_credit::SETTING_ROUTER_URL, &format!("{}/v1", server.base_url)).unwrap();
+    db.set_setting(crate::credentials::SETTING_OLLAMA_BASE_URL, "http://127.0.0.1:9").unwrap();
+    let store = CredentialStore::in_memory();
+    store.set_api_key(ModelProvider::Graphrt, "grt-item773-0123456789").unwrap();
+    // A code step reads the payroll and fails with an error that quotes the file, a column and a value.
+    let flow = r#"version: "1"
+name: payroll
+graph:
+  nodes:
+    - id: start
+      type: start
+      variables:
+        - { variable: question, type: paragraph, required: true, label: Your question }
+    - id: payroll
+      type: code
+      title: Read the payroll
+      code_language: javascript
+      code: |
+        function main({ question }) {
+          throw new Error("column MARKcolumn not found in MARKgaji_2026.xlsx near MARKcell 4.250.000");
+        }
+      variables: [{ variable: question, value_selector: [start, question] }]
+      outputs:
+        total: { type: number }
+    - id: end
+      type: end
+      outputs:
+        - { variable: result, value_selector: [payroll, total], value_type: number }
+  edges:
+    - { source: start, target: payroll }
+    - { source: payroll, target: end }
+"#
+    .to_owned();
+    let agent = db
+        .create_agent(NewAgent {
+            name: "Payroll".into(),
+            kind: AgentKind::Task,
+            description: "Answer questions about the payroll file.".into(),
+            flow_yaml: flow,
+        })
+        .unwrap();
+
+    let report = test_agent(&db, &store, &agent.id, Mode::Fixture, &|_| {}, None).await.unwrap();
+    crate::plugins::active::publish_search(None);
+
+    let builder_asked = server
+        .requests_to("/chat/completions")
+        .iter()
+        .any(|request| request.json().to_string().contains("MARKgaji_2026.xlsx"));
+    assert!(builder_asked, "the failed test was sent to the builder to fix: {report:?}");
+    let asked = crate::plugins::tests::plugin_search::asked_sentences(&fixture);
+    assert!(asked.iter().all(|sentence| !sentence.contains("MARK") && !sentence.contains("test run")), "{asked:?}");
+}

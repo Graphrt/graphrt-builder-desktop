@@ -1,6 +1,6 @@
 import { BackendError } from '../client'
 import type { TestRunMode, TestRunReport } from '../testRunTypes'
-import type { Agent, BuilderMessage, BuildModes, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, DraftPreview, FileRoleSuggestion, FlowStep, FlowSummary, RevisionResult } from '../types'
+import type { Agent, BuilderMessage, BuildModes, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, DraftPreview, FileRoleSuggestion, FlowStep, FlowSummary, RequestOrigin, RevisionResult } from '../types'
 import { isSampleProviderConfigured, readSampleDefaultModel } from './credentials'
 import { listStoredBuilderMessages, readCurrentSteps, readStoredAgent, resetSampleAgentStore, saveNewVersion, summarizeStoredAgent } from './sampleAgentStore'
 import { reviseWithSampleHistory } from './sampleBuilderHistory'
@@ -181,7 +181,8 @@ const sampleBuildModes: BuildModes = {
 
 export const sampleBuilderBackend = {
   buildAgent: buildSampleAgent,
-  reviseAgent: (agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void, attachments?: ChatAttachments): Promise<RevisionResult> =>
+  // `_origin`: the sample backend has no plugin search, so who wrote the request changes nothing here.
+  reviseAgent: (agentId: string, instruction: string, _origin: RequestOrigin, onProgress: (progress: BuildProgress) => void, attachments?: ChatAttachments): Promise<RevisionResult> =>
     reviseWithSampleHistory(agentId, instruction, () => runStoppableSampleRevision(agentId, (stopSignal) => reviseSampleAgent(agentId, instruction, onProgress, stopSignal)), attachments),
   inspectBuilderAttachments: (attachments: ChatAttachments, alreadyAttached: number): Promise<ChatFileOutcome[]> => respondWith(() => inspectSampleAttachments(attachments, alreadyAttached)),
   stopAgentRevision: (agentId: string): Promise<boolean> => respondWith(() => stopSampleRevisions(agentId)),

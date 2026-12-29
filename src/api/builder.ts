@@ -1,7 +1,7 @@
 import { callBackend, createProgressChannel, hasRealBackend, notifyCreditRefusal } from './client'
 import { sampleBuilderBackend } from './sampleBackend/builder'
 import type { TestRunMode, TestRunReport } from './testRunTypes'
-import type { Agent, BuilderMessage, BuildModes, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, FileRoleSuggestion, FlowSummary, RevisionResult } from './types'
+import type { Agent, BuilderMessage, BuildModes, BuildProgress, BuildRequest, ChatAttachments, ChatFileOutcome, FileRoleSuggestion, FlowSummary, RequestOrigin, RevisionResult } from './types'
 
 /** Drafting agents from plain language and reading their steps. */
 
@@ -58,13 +58,14 @@ export function suggestFileRoles(description: string, paths: string[]): Promise<
  * background for this conversation or as knowledge for the agent, which the builder decides and
  * says in its reply. A picture for a model that cannot look at pictures is refused, never dropped.
  *
+ * @param origin - Whether the person typed the request or the app put it in the box; only a typed one may reach the plugin search on the server (RequestOrigin)
  * @param attachments - What the message carries; none for a plain request (ChatAttachments)
  * @throws BackendError - `invalid_input` naming the file that cannot be used
  */
-export async function reviseAgent(agentId: string, instruction: string, onProgress: (progress: BuildProgress) => void, attachments?: ChatAttachments): Promise<RevisionResult> {
-  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.reviseAgent(agentId, instruction, onProgress, ...(attachments ? [attachments] : []))
+export async function reviseAgent(agentId: string, instruction: string, origin: RequestOrigin, onProgress: (progress: BuildProgress) => void, attachments?: ChatAttachments): Promise<RevisionResult> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleBuilderBackend.reviseAgent(agentId, instruction, origin, onProgress, ...(attachments ? [attachments] : []))
   const onProgressChannel = await createProgressChannel(withCreditDialog(onProgress))
-  return callBackend('revise_agent', { agentId, instruction, attachments: attachments ?? null, onProgress: onProgressChannel })
+  return callBackend('revise_agent', { agentId, instruction, origin, attachments: attachments ?? null, onProgress: onProgressChannel })
 }
 
 /**

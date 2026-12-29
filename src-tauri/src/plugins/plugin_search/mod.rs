@@ -17,9 +17,11 @@
 //!
 //! Local is the old word matcher over the saved catalog (`job_match` over installed and catalog plugins, then the catalog plugins
 //! `prompt_guide::named_catalog_names` picks): its hits
-//! carry no score. What is sent is only [`query::condense`]'s output (at most 300 characters, no
-//! email, URL, number or path), the count, and the platform and app version the catalog
-//! already filters on.
+//! carry no score. What is sent is only [`query::condense`]'s output (at most 300 characters,
+//! with the emails, URLs, long numbers and paths it recognizes taken out), the count, and the
+//! platform and app version the catalog already filters on. Only text the person typed is asked
+//! here: the builder matches what the app writes itself on this computer
+//! (`plugin_prompt::PluginQuery`).
 //!
 //! The switch is Settings > Privacy and data (`AppSettings::plugin_search_enabled`); the privacy
 //! text is docs/privacy.md.

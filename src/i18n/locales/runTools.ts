@@ -50,6 +50,7 @@ export const runTools = defineMessages(
       heading: 'What one run costs',
       estimate: 'Estimate the cost',
       estimating: 'Asking the Graphrt prices…',
+      sends: 'From this agent, only the names of the AI models and the size of each call (tokens or characters) are sent to Graphrt. Instructions, answers and files are not sent for this.',
       couldNot: (reason: string) => `Could not estimate the cost: ${reason}`,
       expected: (cost: string) => `About ${cost} per run`,
       range: (range: string) => `Between ${range}`,
@@ -61,20 +62,27 @@ export const runTools = defineMessages(
       note: 'Prices come from the Graphrt price list. The charge can differ a little.',
       savingsHeading: 'Could a cheaper AI model do the same job?',
       savingsIntro:
-        'Graphrt can try cheaper models on the answers of this recorded run and tell you which steps give the same result for less.',
+        'Graphrt can try cheaper models on this recorded run and tell you which steps give the same result for less. To find the models, only model names and the size of each call are sent to Graphrt. Before any text of the run is sent, you are told what is sent and to whom, and you decide.',
       check: 'See which cheaper models to try',
       checking: 'Looking…',
       planRun: (cost: string, calls: number) => `This run: ${calls} AI model ${calls === 1 ? 'call' : 'calls'}, about ${cost}.`,
       candidateLine: (model: string, saves: string) => `${model}: could save about ${saves} per run`,
       candidateSkipped: (reason: string) => `Left out: ${reason}`,
       nothingToTry: 'No cheaper model fits the limits, so there is nothing to try.',
-      testCost: (expected: string, most: string) => `Trying them costs about ${expected} and at most ${most}.`,
+      testCost: (expected: string, most: string) =>
+        `By our estimate, trying them costs about ${expected} and at most ${most}, not counting other agents this agent uses.`,
       tryIt: 'Try them on this run',
       trying: 'Trying the cheaper models…',
       confirmTitle: 'Try cheaper models?',
-      confirmBody: (models: string, most: string) =>
-        `Graphrt will call ${models} for real on this run’s inputs. This uses your AI credit or key and costs at most ${most}. Nothing is changed in the agent.`,
-      confirmButton: 'Yes, try them',
+      confirmBody: (models: string, receiver: string, most: string) =>
+        `Graphrt will run this recorded run again on ${models}, once for each model. The instructions and the data of the run go to ${receiver} for this. It uses your AI credit, key or account. By our estimate it costs about ${most} at most, not counting other agents it uses. The agent itself is not changed.`,
+      cliReceiver: (tool: string) => `${tool} and the AI service behind it`,
+      confirmRealSends:
+        'Steps that send or save can run for real again, for example an email or a message. Helper agents always run for real, with their own AI provider. Other agents and services it uses can get data too, as in any run. When the agent stops to ask you, the test of that model ends.',
+      confirmSends:
+        'After that, these parts are sent to Graphrt to compare them. The AI answers of this run and the new ones, the tools the AI asked for and what it filled in, the step names, the model names, and the token counts or the size of the call when there are none. They can hold names, figures and text from your files.',
+      confirmNotSent: 'The instructions, your files and what the tools answered are not sent for this comparison.',
+      confirmButton: 'I agree, try them',
       cancel: 'Cancel',
       adviceHeading: 'What the test found',
       stepMove: (step: string, from: string, to: string) => `Move “${step}” from ${from} to ${to}`,
@@ -121,7 +129,7 @@ export const runTools = defineMessages(
     settings: {
       recordRuns: 'Keep a recording of every run',
       recordRunsHint:
-        'A recording keeps what each run asked the AI model and the tools and what came back. With it you can play a run again for free, compare two runs and let Graphrt look for a fix when one fails. It stays on this computer and uses disk space. When off, only runs you choose to record are kept',
+        'A recording keeps what each run asked the AI model and the tools and what came back. With it you can play a run again for free, compare two runs and let Graphrt look for a fix when one fails. It is saved on this computer and uses disk space. Parts of it are sent to your AI model when you let Graphrt look for a fix, and to an AI model and Graphrt when you agree to compare cheaper models. When off, only runs you choose to record are kept',
     },
   },
   {
@@ -168,6 +176,7 @@ export const runTools = defineMessages(
       heading: 'Biaya satu run',
       estimate: 'Perkirakan biaya',
       estimating: 'Menanyakan daftar harga Graphrt…',
+      sends: 'Dari agent ini, yang dikirim ke Graphrt hanya nama model AI dan ukuran tiap panggilan (token atau karakter). Petunjuk, jawaban, dan file tidak dikirim untuk ini.',
       couldNot: (reason: string) => `Biaya tidak bisa diperkirakan (${reason})`,
       expected: (cost: string) => `Sekitar ${cost} per run`,
       range: (range: string) => `Kisaran ${range}`,
@@ -179,20 +188,27 @@ export const runTools = defineMessages(
       note: 'Harga dari daftar harga Graphrt. Tagihan sebenarnya bisa sedikit berbeda.',
       savingsHeading: 'Bisakah model AI yang lebih murah mengerjakan hal yang sama?',
       savingsIntro:
-        'Graphrt bisa mencoba model yang lebih murah pada jawaban run yang direkam ini, lalu memberi tahu langkah mana yang hasilnya sama dengan biaya lebih kecil.',
+        'Graphrt bisa mencoba model yang lebih murah pada run yang direkam ini, lalu memberi tahu langkah mana yang hasilnya sama dengan biaya lebih kecil. Untuk mencari modelnya, yang dikirim ke Graphrt hanya nama model dan ukuran tiap panggilan. Sebelum ada teks dari run ini yang dikirim, kamu diberi tahu dulu apa saja yang dikirim dan ke siapa, lalu kamu yang memutuskan.',
       check: 'Lihat model murah yang bisa dicoba',
       checking: 'Melihat…',
       planRun: (cost: string, calls: number) => `Run ini memakai ${calls} panggilan model AI, sekitar ${cost}.`,
       candidateLine: (model: string, saves: string) => `${model} bisa hemat sekitar ${saves} per run`,
       candidateSkipped: (reason: string) => `Tidak dipakai karena ${reason}`,
       nothingToTry: 'Tidak ada model yang lebih murah yang muat dalam batas, jadi tidak ada yang dicoba.',
-      testCost: (expected: string, most: string) => `Mencobanya menghabiskan sekitar ${expected}, paling banyak ${most}.`,
+      testCost: (expected: string, most: string) =>
+        `Menurut perkiraan kami, mencobanya menghabiskan sekitar ${expected}, paling banyak ${most}, belum termasuk agent lain yang dipakai agent ini.`,
       tryIt: 'Coba pada run ini',
       trying: 'Mencoba model yang lebih murah…',
       confirmTitle: 'Coba model yang lebih murah?',
-      confirmBody: (models: string, most: string) =>
-        `Graphrt akan memanggil ${models} sungguhan dengan masukan run ini. Ini memakai kredit atau kunci AI kamu dan paling banyak ${most}. Agent tidak diubah.`,
-      confirmButton: 'Ya, coba',
+      confirmBody: (models: string, receiver: string, most: string) =>
+        `Graphrt akan menjalankan lagi run yang direkam ini dengan ${models}, satu kali untuk tiap model. Untuk itu petunjuk dan data run ini dikirim ke ${receiver}. Ini memakai kredit, kunci, atau akun AI kamu. Menurut perkiraan kami biayanya paling banyak sekitar ${most}, belum termasuk agent lain yang dipakainya. Agent tidak diubah.`,
+      cliReceiver: (tool: string) => `${tool} dan layanan AI di belakangnya`,
+      confirmRealSends:
+        'Langkah yang mengirim atau menyimpan bisa berjalan sungguhan lagi, misalnya email atau pesan. Agent pembantu selalu berjalan sungguhan, dengan penyedia AI miliknya sendiri. Agent dan layanan lain yang dipakai juga bisa menerima data, seperti di run biasa. Kalau agent berhenti untuk bertanya ke kamu, percobaan model itu selesai.',
+      confirmSends:
+        'Setelah itu bagian berikut dikirim ke Graphrt untuk dibandingkan. Jawaban AI di run ini dan jawaban yang baru, alat yang diminta AI beserta isiannya, nama langkah, nama model, dan jumlah token, atau ukuran panggilannya kalau jumlah token tidak ada. Isinya bisa memuat nama, angka, dan teks dari file kamu.',
+      confirmNotSent: 'Petunjuk, file kamu, dan jawaban dari alat tidak dikirim untuk perbandingan ini.',
+      confirmButton: 'Saya setuju, coba',
       cancel: 'Batal',
       adviceHeading: 'Hasil percobaan',
       stepMove: (step: string, from: string, to: string) => `Pindahkan “${step}” dari ${from} ke ${to}`,
@@ -239,7 +255,7 @@ export const runTools = defineMessages(
     settings: {
       recordRuns: 'Simpan rekaman setiap run',
       recordRunsHint:
-        'Rekaman menyimpan apa yang diminta tiap run ke model AI dan alat serta jawabannya. Dengan itu kamu bisa memutar run ulang gratis, membandingkan dua run, dan meminta Graphrt mencari perbaikan saat run gagal. Rekaman tetap di komputer ini dan memakai ruang disk. Kalau mati, hanya run yang kamu pilih untuk direkam yang disimpan',
+        'Rekaman menyimpan apa yang diminta tiap run ke model AI dan alat serta jawabannya. Dengan itu kamu bisa memutar run ulang gratis, membandingkan dua run, dan meminta Graphrt mencari perbaikan saat run gagal. Rekaman disimpan di komputer ini dan memakai ruang disk. Sebagian isinya dikirim ke model AI kamu saat kamu meminta Graphrt mencari perbaikan, dan ke model AI serta Graphrt saat kamu setuju membandingkan model yang lebih murah. Kalau mati, hanya run yang kamu pilih untuk direkam yang disimpan',
     },
   },
 )

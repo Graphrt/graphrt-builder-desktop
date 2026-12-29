@@ -121,6 +121,14 @@ describe('Onboarding tour: when it shows', () => {
 })
 
 describe('Onboarding tour: moving between steps', () => {
+  it('can be scrolled to its top in a window lower than the box: it is not centred inside the scrolling area', () => {
+    renderTourDialog()
+    const box = tourDialog()
+    expect(box).toHaveClass('m-auto')
+    expect(box.parentElement).toHaveClass('overflow-y-auto')
+    expect(box.parentElement).not.toHaveClass('items-center')
+  })
+
   it('goes Next and Back, with the step count and the current dot', () => {
     renderTourDialog()
     expect(screen.getByText(`Step 1 of ${tourSteps.length}`)).toBeInTheDocument()

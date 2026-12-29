@@ -5,6 +5,9 @@ import type { RunRecording } from '@/api/recordingTypes'
 import { ConfirmChangeDialog } from '@/components/ConfirmChangeDialog'
 import { Button } from '@/components/ui'
 import { toError } from '@/lib/errors'
+import { getProviderName } from '@/lib/agentDisplay'
+import { localCliShortNames } from '@/lib/settings'
+import type { LocalCliProvider } from '@/api/types'
 import { formatRupiah } from '@/lib/rupiah'
 import { useT } from '@/i18n'
 
@@ -16,12 +19,21 @@ interface CheaperModelsCardProps {
 
 const cardClassNames = 'flex flex-col gap-3 rounded-xl border border-line bg-surface p-4'
 
+/**
+ * Who gets the instructions of the run in the test. An AI command line tool runs here but sends them to its own
+ * AI service, so it is named with that service, not as "on this computer".
+ */
+export function receiverName(provider: string, cliReceiver: (tool: string) => string): string {
+  const tool = localCliShortNames[provider as LocalCliProvider] as string | undefined
+  return tool ? cliReceiver(tool) : getProviderName(provider)
+}
+
 /** The models the plan would try. */
 export function selectedModels(plan: SavingsPlan): string[] {
   return plan.candidates.filter((candidate) => candidate.selected).map((candidate) => candidate.model)
 }
 
-function PlanView({ plan, onTry }: { plan: SavingsPlan; onTry: () => void }) {
+function PlanView({ plan, onTry, isTrying }: { plan: SavingsPlan; onTry: () => void; isTrying: boolean }) {
   const t = useT().runTools.cost
   const models = selectedModels(plan)
   return (
@@ -40,7 +52,7 @@ function PlanView({ plan, onTry }: { plan: SavingsPlan; onTry: () => void }) {
         <>
           <p className="m-0 text-body">{t.testCost(formatRupiah(plan.testCost.expected), formatRupiah(plan.testCost.high))}</p>
           <div>
-            <Button variant="primary" onClick={onTry}>
+            <Button variant="primary" onClick={onTry} disabled={isTrying}>
               {t.tryIt}
             </Button>
           </div>
@@ -115,9 +127,10 @@ function AdviceView({ advice, agentId }: { advice: SavingsAdvice; agentId: strin
 
 /**
  * "Could a cheaper AI model do the same job?" for a run that worked and was recorded. Step 1 shows
- * which models are worth trying and what trying costs (nothing is spent yet); step 2, after the
- * person confirmed the cost, plays the run on them; step 3 offers a button per step to move it,
- * which changes the agent after one more confirmation.
+ * which models are worth trying and what trying costs (nothing is spent yet, and only model names
+ * and the size of each call are sent, as the card says). Step 2 asks every time, saying what is
+ * sent and to whom, and only after "I agree" plays the run on them. Step 3 offers a button per step
+ * to move it, which changes the agent after one more confirmation.
  */
 export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCardProps) {
   const t = useT().runTools.cost
@@ -145,7 +158,7 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
     setState('trying')
     setError(null)
     try {
-      setAdvice(await tryCheaperModels(runId, selectedModels(plan)))
+      setAdvice(await tryCheaperModels(runId, selectedModels(plan), true))
     } catch (tryError) {
       setError(toError(tryError))
     } finally {
@@ -168,7 +181,7 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
           </div>
         </>
       )}
-      {plan && !advice && <PlanView plan={plan} onTry={() => setState('confirming')} />}
+      {plan && !advice && <PlanView plan={plan} onTry={() => setState('confirming')} isTrying={state === 'trying'} />}
       {state === 'trying' && <span role="status" className="text-[13px] text-body">{t.trying}</span>}
       {advice && <AdviceView advice={advice} agentId={agentId} />}
       {error && (
@@ -184,7 +197,10 @@ export function CheaperModelsCard({ runId, agentId, recording }: CheaperModelsCa
           onConfirm={() => void tryThem()}
           onCancel={() => setState('idle')}
         >
-          <p className="m-0">{t.confirmBody(selectedModels(plan).join(', '), formatRupiah(plan.testCost.high))}</p>
+          <p className="m-0">{t.confirmBody(selectedModels(plan).join(', '), receiverName(plan.provider, t.cliReceiver), formatRupiah(plan.testCost.high))}</p>
+          <p className="m-0">{t.confirmRealSends}</p>
+          <p className="m-0">{t.confirmSends}</p>
+          <p className="m-0">{t.confirmNotSent}</p>
         </ConfirmChangeDialog>
       )}
     </section>

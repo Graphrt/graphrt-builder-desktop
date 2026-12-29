@@ -49,13 +49,19 @@ pub async fn get_savings_plan(state: State<'_, AppState>, run_id: String) -> App
 }
 
 /// Tries the recorded run on the chosen cheaper models and says which steps to move. This calls
-/// the models for real and costs what the plan said: the screen asks first.
+/// the models for real, costs about what the plan said and sends the answers to the Graphrt
+/// router: the screen says so and asks every time, and `consent` is that answer. It is required,
+/// so a caller that does not send it is refused before anything runs.
 #[crate::host::command]
 pub async fn try_cheaper_models(
     state: State<'_, AppState>,
     run_id: String,
     models: Vec<String>,
+    consent: bool,
 ) -> AppResult<SavingsAdvice> {
+    if !consent {
+        return Err(savings::without_consent());
+    }
     let run = state.db.get_run(&run_id)?;
     let agent = state.db.get_agent(&run.agent_id)?;
     let flow_yaml = crate::engine::flow_for_version(&state.db, &agent, run.agent_version)?;
@@ -73,7 +79,7 @@ pub async fn try_cheaper_models(
         files_chosen: crate::engine::files_were_chosen(&state.db, &run_id, &flow_yaml)?,
         secrets,
     };
-    savings::try_models(trial, &models).await
+    savings::try_models(trial, &models, consent).await
 }
 
 /// One step to move to another model, as the advice said.

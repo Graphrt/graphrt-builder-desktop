@@ -151,13 +151,15 @@ pub fn suggest_file_roles(description: String, paths: Vec<String>) -> Vec<FileRo
     file_roles::suggest(&description, &paths)
 }
 
-/// A change typed in the builder chat, with the files and pictures dropped, chosen or pasted next to it
-/// (`attachments`, none for a plain message).
+/// A change sent from the builder chat, with the files and pictures dropped, chosen or pasted next to it
+/// (`attachments`, none for a plain message). `origin` says whether the person typed the message or the app put it
+/// in the box ("Fix it in chat"); a client that does not say counts as the app, so its words stay on this computer.
 #[crate::host::command]
 pub async fn revise_agent(
     state: State<'_, AppState>,
     agent_id: String,
     instruction: String,
+    origin: Option<agent_builder::RequestOrigin>,
     attachments: Option<ChatAttachments>,
     on_progress: Channel<BuildProgress>,
 ) -> AppResult<RevisionResult> {
@@ -175,9 +177,15 @@ pub async fn revise_agent(
         data_dir: Some(&state.data_dir),
     };
     let flow_before = state.db.get_agent(&agent_id)?.flow_yaml;
-    let mut revision =
-        chat_files::revise_from_chat(&services, &agent_id, &instruction, &attachments.unwrap_or_default(), &report)
-            .await?;
+    let mut revision = chat_files::revise_from_chat(
+        &services,
+        &agent_id,
+        &instruction,
+        origin.unwrap_or_default(),
+        &attachments.unwrap_or_default(),
+        &report,
+    )
+    .await?;
     // A change of the steps is checked against the request as a build is (owner decision, item 374): a trial on the
     // example files with Flash-Lite, within the limits of one build. Its fixes are in the chat; the agent is read again.
     match agent_builder::brief_check::after_change::check_after_change(

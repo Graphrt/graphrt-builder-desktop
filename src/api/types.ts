@@ -400,6 +400,13 @@ export interface BuildSpendNotice {
   question?: { id: string; uptoIdr: number; aboveIdr: number } | null
 }
 
+/**
+ * Who wrote a chat request to the builder. Only a request the person typed may reach the plugin search on the
+ * Graphrt marketplace; one the app wrote ("Fix it in chat" and the other prefilled requests) is matched on this
+ * computer. The backend reads a missing value as `generated`.
+ */
+export type RequestOrigin = 'typed' | 'generated'
+
 export interface RevisionResult {
   agent: Agent
   summary: string

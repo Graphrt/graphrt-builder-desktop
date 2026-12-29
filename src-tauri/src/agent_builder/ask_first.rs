@@ -55,6 +55,8 @@ pub struct Answered {
     pub question: String,
     /// What the person replied.
     pub answer: String,
+    /// Whether the person typed the answer, or the app wrote it ("Add agent as a step" on an agent that waits).
+    pub origin: super::RequestOrigin,
     /// Why the app asked.
     pub reason: Reason,
 }
@@ -159,8 +161,10 @@ pub(super) fn asks_the_source(open: &Open<'_>) -> bool {
 
 /// The names people know the catalog plugins by that the marketplace search finds for `job` and that read from a
 /// service, best first: the options the question about the source can name. Empty when the search finds none.
+/// `job` is the description the person typed on New agent: it may go to the marketplace search.
 pub(super) async fn suggested_sources(job: &str) -> Vec<String> {
-    let outcome = crate::plugins::plugin_prompt::fitting(job, job, MAX_SUGGESTED * 3).await;
+    let query = crate::plugins::plugin_prompt::PluginQuery::Typed(job);
+    let outcome = crate::plugins::plugin_prompt::fitting(query, job, MAX_SUGGESTED * 3).await;
     outcome
         .hits
         .iter()
@@ -404,8 +408,13 @@ mod tests {
         assert!(may_hold(&plain));
         assert!(!may_hold(&BuildRequest { knowledge_files: vec!["a.pdf".into()], ..plain.clone() }));
         assert!(!may_hold(&BuildRequest { expected_files: vec!["a.pptx".into()], ..plain.clone() }));
-        let answered =
-            Answered { agent_id: "a".into(), question: "q".into(), answer: "Gmail".into(), reason: Reason::Plugin };
+        let answered = Answered {
+            agent_id: "a".into(),
+            question: "q".into(),
+            answer: "Gmail".into(),
+            origin: super::super::RequestOrigin::Typed,
+            reason: Reason::Plugin,
+        };
         assert!(!may_hold(&BuildRequest { answered: Some(answered), ..plain }));
     }
 }

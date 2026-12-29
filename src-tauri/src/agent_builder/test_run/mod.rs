@@ -443,8 +443,13 @@ pub async fn test_agent(
             },
         );
         let before = db.get_agent(agent_id).ok()?.current_version;
+        // The app writes this request from the error of the run, which can quote a file, a column or a value: it is
+        // matched on this computer, never sent to the plugin search.
+        let origin = super::RequestOrigin::Generated;
         let revision =
-            super::revise_agent_from_chat(db, credentials, agent_id, &request, on_progress, data_dir).await.ok()?;
+            super::revise_agent_from_chat(db, credentials, agent_id, &request, origin, on_progress, data_dir)
+                .await
+                .ok()?;
         // An answer or a question back saves no version: nothing was fixed.
         (revision.agent.current_version != before).then_some(revision.summary)
     };

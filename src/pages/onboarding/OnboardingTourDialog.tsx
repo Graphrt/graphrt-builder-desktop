@@ -64,14 +64,14 @@ export function OnboardingTourDialog({ onClose, steps = tourSteps }: OnboardingT
   })
 
   return (
-    <div className="fixed inset-0 z-50 box-border flex items-center justify-center overflow-y-auto bg-[rgba(24,24,27,0.45)] p-6">
+    <div className="fixed inset-0 z-50 box-border flex justify-center overflow-y-auto bg-[rgba(24,24,27,0.45)] p-6">
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={explanationId}
-        className={joinClassNames('box-border flex w-full max-w-[520px] flex-col gap-5 rounded-[20px] bg-surface p-7 text-[14px] text-ink shadow-[0_24px_64px_rgba(0,0,0,0.18)]', popupBorderClassNames)}
+        className={joinClassNames('m-auto box-border flex w-full max-w-[520px] flex-col gap-5 rounded-[20px] bg-surface p-7 text-[14px] text-ink shadow-[0_24px_64px_rgba(0,0,0,0.18)]', popupBorderClassNames)}
       >
         <div className="flex items-center justify-between gap-3">
           <span className="text-[12px] font-semibold text-brand-strong">

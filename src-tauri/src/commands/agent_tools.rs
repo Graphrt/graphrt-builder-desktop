@@ -41,7 +41,9 @@ pub async fn add_agent_step(
         // A closed channel only means the screen was left; the revision continues.
         let _ = on_progress.send(progress);
     };
-    agent_builder::revise_agent(&state.db, &state.credentials, &target_agent_id, &instruction, &report).await
+    // The app writes this request: it is matched on this computer, never sent to the plugin search.
+    let origin = agent_builder::RequestOrigin::Generated;
+    agent_builder::revise_agent(&state.db, &state.credentials, &target_agent_id, &instruction, origin, &report).await
 }
 
 /// Gives the team's coordinator `member_agent_id` as a tool (a new version of the team agent).
@@ -61,5 +63,6 @@ pub async fn add_team_member(
     let report = move |progress: BuildProgress| {
         let _ = on_progress.send(progress);
     };
-    agent_builder::revise_agent(&state.db, &state.credentials, &team_agent_id, &instruction, &report).await
+    let origin = agent_builder::RequestOrigin::Generated;
+    agent_builder::revise_agent(&state.db, &state.credentials, &team_agent_id, &instruction, origin, &report).await
 }

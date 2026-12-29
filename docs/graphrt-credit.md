@@ -4,6 +4,10 @@ Graphrt Credit lets a person (Desktop) or a team (Graphrt Studio) pay for models
 Graphrt router instead of an AI key of their own. Own keys, Amazon Bedrock included, stay exactly as
 they are and never go through the router.
 
+Prices are the exception: **Estimate the cost** and the comparison of cheaper models get their prices
+from the router, also for an agent on your own key. After you agree, the comparison also sends the AI
+answers of the run to the router. See [privacy.md](privacy.md) for what they send.
+
 ## What a person sees
 
 - **Connections > AI models**: a "Graphrt Credit" card, first in the list. **Sign in with Graphrt** opens the
@@ -22,8 +26,9 @@ they are and never go through the router.
     Connections, changes nothing).
   - `confirm_required`: "this step will use a lot of credit", with **Yes, use the credit** or **Cancel**.
     Yes marks the next request with `x-graphrt-confirm: 1`; the person then repeats the step.
-- A published (online) agent cannot use Graphrt Credit yet: the token stays on this computer or server.
-  Put it online offers to switch the agent to a connected key.
+- In the desktop app a published (online) agent cannot use Graphrt Credit: the token stays on this
+  computer, and Put it online offers to switch the agent to a connected key. In Graphrt Studio a published
+  agent can use it: the team's router token is copied to the online copy.
 
 ## What the router does (checked against its published API)
 
@@ -152,4 +157,4 @@ without credentials in it.
 
 - Reading the balance from the `x-graphrt-balance` header of an answer (graphrt-llm does not hand out headers).
 - Pausing a run when the credit ends (`resumable`), and Graphrt Credit in agents
-  that are put online (needs a token per agent).
+  put online from the desktop app (needs a token per agent).

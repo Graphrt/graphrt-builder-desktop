@@ -103,7 +103,7 @@ function KnowledgeBasesPicker() {
   const available = (knowledgeBases ?? []).filter((knowledgeBase) => !selectedIds.includes(knowledgeBase.id))
   const write = (ids: string[], what: string) => setConfigValue(['dataset_ids'], ids, what)
   return (
-    <Field label={messages().nodes.knowledgeBases} required error={selectedIds.length === 0 ? messages().nodes.addAKnowledgeBase : null} hint={messages().nodes.fromKnowledgeSearchedOnThisComputer}>
+    <Field label={messages().nodes.knowledgeBases} required error={selectedIds.length === 0 ? messages().nodes.addAKnowledgeBase : null} hint={messages().nodes.fromKnowledgeSearchedWithItsModel}>
       <ul className="m-0 flex list-none flex-col gap-1 p-0">
         {selectedIds.map((id) => (
           <li key={id} className="flex items-center justify-between gap-2 rounded-lg border border-line px-2 py-1 text-[13px]">

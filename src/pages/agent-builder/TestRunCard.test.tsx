@@ -62,7 +62,7 @@ describe('TestRunCard', () => {
 
   it('after a real run offers the sample data again instead', () => {
     const handlers = renderCard({ phase: 'done', report: { ...passed, mode: 'real', modelCalls: { agent: 2, builder: 0 } } })
-    expect(screen.getByText(/I ran your agent once on real data with its real model\. Nothing was sent/)).toBeInTheDocument()
+    expect(screen.getByText(/I ran your agent once on real data with its real model\. No email or message was sent/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Run with real data' })).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Run on sample data' }))
     expect(handlers.onRun).toHaveBeenCalledWith('fixture')
