@@ -29,9 +29,9 @@ agents, runs, recordings, documents and keys are stored there by Graphrt. On thi
   least every four hours while it is open. It downloads plugins from the addresses the
   plugin catalog names, the plugin runtime from `nodejs.org` and the tools for **Put it
   online** from `github.com`. The Graphrt sign in goes to `collab.graphrt.com`. With
-  Graphrt Credit connected, the app asks `api.graphrt.com` for the balance when
-  Connections or the New agent screen opens, and every five seconds for up to three
-  minutes after you start a top up. These requests carry no text from your agents.
+  Graphrt Credit connected, the app asks `api.graphrt.com` for the balance every 30
+  minutes while it is open, when Connections or the New agent screen opens, and often
+  for a few minutes after you start a top up. These requests carry no text from your agents.
 - **Graphrt services**, described below: the plugin search of the builder, the search box
   on the Plugins page, prices and the comparison of cheaper models, and the check for
   harmful plugins.
