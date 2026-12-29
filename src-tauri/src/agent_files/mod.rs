@@ -43,6 +43,7 @@ pub mod cleanup;
 mod delivery;
 mod intake;
 mod lenient;
+mod project_uploads;
 pub mod run_files;
 #[cfg(test)]
 mod tests;
@@ -115,6 +116,9 @@ pub struct AgentFiles {
     workspaces: Mutex<HashMap<String, Workspace>>,
     /// Paths the window reported as dropped onto it, oldest first.
     dropped_paths: Mutex<Vec<PathBuf>>,
+    /// Held while an agent's workspace becomes a project folder, so two runs starting at once
+    /// do not both move its files ([`Self::use_project_folder`]).
+    linking: Mutex<()>,
 }
 
 impl AgentFiles {
@@ -124,6 +128,7 @@ impl AgentFiles {
             root: app_data_dir.join(AGENT_FILES_DIR_NAME),
             workspaces: Mutex::new(HashMap::new()),
             dropped_paths: Mutex::new(Vec::new()),
+            linking: Mutex::new(()),
         }
     }
 
@@ -168,13 +173,20 @@ impl AgentFiles {
     /// workspace is a link to the folder, so it holds across restarts and deleting the agent
     /// removes the link, not the project.
     ///
+    /// A workspace that holds nothing but `uploads/` (a person gave a run a file before the
+    /// workspace was linked) is linked too: its files move to `uploads/` of the project copy
+    /// under the same names, so every `workspace:uploads/<name>` reference still names them
+    /// (see `project_uploads` for how no file is lost or overwritten). Not while
+    /// `runs_going` (a run of the agent is working with those files now).
+    ///
     /// Returns whether the agent's workspace is the project folder now. `false` (nothing
-    /// changed) for a folder the app did not unpack, an agent whose workspace already holds
-    /// files, or a system without links.
+    /// changed) for a folder the app did not unpack, an agent whose workspace holds other
+    /// files or files that cannot be moved safely (logged as a warning naming the agent), or
+    /// a system without links.
     ///
     /// # Errors
-    /// `Internal` when the link cannot be made.
-    pub fn use_project_folder(&self, agent_id: &str, project_folder: &Path) -> AppResult<bool> {
+    /// `Internal` when the link cannot be made (moved files are put back first).
+    pub fn use_project_folder(&self, agent_id: &str, project_folder: &Path, runs_going: bool) -> AppResult<bool> {
         let Some(app_data) = self.root.parent() else { return Ok(false) };
         let Ok(project) = std::fs::canonicalize(project_folder) else { return Ok(false) };
         let unpacked_here = crate::projects::github::PROJECT_COPY_DIRS.iter().any(|dir| {
@@ -184,20 +196,59 @@ impl AgentFiles {
         if !unpacked_here {
             return Ok(false);
         }
+        let _linking = self.linking.lock().map_err(|_| AppError::Internal("agent files link lock poisoned".into()))?;
         let workspace = self.agent_dir(agent_id);
         if let Ok(target) = std::fs::read_link(&workspace) {
             return Ok(std::fs::canonicalize(target).is_ok_and(|target| target == project));
         }
+        let mut moved = None;
         if workspace.exists() {
-            // Only a workspace nothing was ever put into can be replaced.
-            let empty = std::fs::read_dir(&workspace).is_ok_and(|mut entries| entries.next().is_none());
-            if !empty {
+            let names: Vec<std::ffi::OsString> = match std::fs::read_dir(&workspace) {
+                Ok(entries) => entries.filter_map(|entry| entry.ok().map(|entry| entry.file_name())).collect(),
+                Err(error) => {
+                    log::warn!("agent {agent_id}: its files stay apart from its project folder: {error}");
+                    return Ok(false);
+                }
+            };
+            if names.iter().any(|name| name != self::intake::UPLOADS_DIR) {
+                log::warn!(
+                    "agent {agent_id}: its files stay apart from its project folder: its workspace holds more \
+                     than uploads/, so plugins that read the project folder get no folder"
+                );
                 return Ok(false);
             }
-            std::fs::remove_dir(&workspace)
-                .map_err(|error| AppError::Internal(format!("could not replace the agent's empty folder: {error}")))?;
+            if !names.is_empty() {
+                if runs_going {
+                    log::warn!(
+                        "agent {agent_id}: its files stay apart from its project folder while a run of it is going"
+                    );
+                    return Ok(false);
+                }
+                match project_uploads::move_uploads(&workspace, &project) {
+                    Ok(files) => {
+                        log::info!("agent {agent_id}: {} given file(s) moved to its project folder", files.count());
+                        moved = Some(files);
+                    }
+                    Err(why) => {
+                        log::warn!("agent {agent_id}: its files stay apart from its project folder: {why}");
+                        return Ok(false);
+                    }
+                }
+            }
+            // Only a workspace nothing is left in can be replaced.
+            if let Err(error) = std::fs::remove_dir(&workspace) {
+                if let Some(moved) = &moved {
+                    moved.put_back();
+                }
+                return Err(AppError::Internal(format!("could not replace the agent's empty folder: {error}")));
+            }
         }
-        link_folder(&project, &workspace)?;
+        if let Err(error) = link_folder(&project, &workspace) {
+            if let Some(moved) = &moved {
+                moved.put_back();
+            }
+            return Err(error);
+        }
         if let Ok(mut workspaces) = self.workspaces.lock() {
             workspaces.remove(agent_id);
         }

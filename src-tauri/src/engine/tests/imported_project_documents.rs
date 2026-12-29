@@ -64,6 +64,7 @@ fn python_is_missing() -> bool {
 struct Rig {
     home: tempfile::TempDir,
     harness: Harness,
+    files: Arc<crate::agent_files::AgentFiles>,
     plugins: crate::plugins::tests::Fixture,
 }
 
@@ -78,10 +79,10 @@ async fn rig() -> Rig {
     }
     let files = Arc::new(crate::agent_files::AgentFiles::new(&home.path().join("app-data")));
     let mut harness = harness_with_answers(&[]);
-    harness.runs = harness.runs.with_agent_files(files);
+    harness.runs = harness.runs.with_agent_files(files.clone());
     let plugins = crate::plugins::tests::Fixture::new();
     plugins.service.link_project_plugin(&plugin_folder).await.unwrap();
-    Rig { home, harness, plugins }
+    Rig { home, harness, files, plugins }
 }
 
 impl Rig {
@@ -232,4 +233,77 @@ async fn a_project_folder_the_person_pointed_at_gets_no_folders() {
     assert!(folders.agent_folder.is_none());
     assert!(!project.join("reports").exists());
     assert!(!rig.home.path().join("app-data").join(crate::agent_files::AGENT_FILES_DIR_NAME).exists());
+}
+
+/// A file the person gave the agent before its workspace became the project folder, as a run's
+/// input: stored as `uploads/<name>` of the agent's own workspace. Returns its reference.
+async fn give_file(rig: &Rig, agent: &Agent, name: &str, text: &str) -> String {
+    let chosen = rig.home.path().join(name);
+    std::fs::write(&chosen, text).unwrap();
+    let abilities = crate::agent_files::FileAbilities { reads_files: true, sees_pictures: false, makes_files: true };
+    let stored = rig
+        .files
+        .store_run_input_file(&crate::agent_files::FileScope::agent(&agent.id), abilities, chosen)
+        .await
+        .unwrap();
+    stored.value.reference.unwrap()
+}
+
+/// What `reference` of the agent's own files holds, read as a run reads it.
+async fn read_given(rig: &Rig, agent: &Agent, reference: &str) -> String {
+    let scope = crate::agent_files::FileScope::agent(&agent.id);
+    let found = rig.files.attached_files(&scope, &[reference.to_owned()]).await.unwrap();
+    let view = rig.files.view(&scope).unwrap();
+    let path = graphrt_files::WorkspacePath::parse(&found[0].path).unwrap();
+    String::from_utf8(view.read(&path, 0, 1024).await.unwrap()).unwrap()
+}
+
+/// An agent whose workspace holds only the files a person gave a run (`uploads/`), for example
+/// from before its project used `document-templates`: the files move to `uploads/` of the
+/// project copy under the same names, the workspace becomes the project folder and the plugin
+/// gets its folders. The saved reference still reads the same file.
+#[tokio::test]
+async fn files_given_before_the_project_folder_was_linked_move_into_it() {
+    let rig = rig().await;
+    let project =
+        rig.unpacked_project(&[("weekly-report.yaml", MAIN_RUNS_LINKED_FLOW), ("weekly-pdf.yaml", WEEKLY_PDF_FLOW)]);
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.plugins.service.activate();
+    let agent = rig.import(&project, "workflows/weekly-report.yaml");
+    let reference = give_file(&rig, &agent, "brief.txt", "the brief of week 52").await;
+    assert_eq!(reference, "workspace:uploads/brief.txt");
+
+    let folders = rig.run_folders(&agent);
+    crate::plugins::active::publish(None);
+
+    assert_eq!(folder_values(&folders.plugin_env.defaults), [project.clone(), project.join("reports")]);
+    assert_eq!(rig.files.agent_folder(&agent.id).unwrap(), project);
+    assert_eq!(std::fs::read_to_string(project.join("uploads/brief.txt")).unwrap(), "the brief of week 52");
+    assert_eq!(read_given(&rig, &agent, &reference).await, "the brief of week 52");
+}
+
+/// While a run of the agent is working, its given files stay where they are: no folder for the
+/// plugin this time (as before), nothing moved, and the next run moves them.
+#[tokio::test]
+async fn files_given_before_stay_while_a_run_of_the_agent_is_going() {
+    let rig = rig().await;
+    let project =
+        rig.unpacked_project(&[("weekly-report.yaml", MAIN_RUNS_LINKED_FLOW), ("weekly-pdf.yaml", WEEKLY_PDF_FLOW)]);
+    let _lock = crate::plugins::tests::ACTIVE_SNAPSHOT_LOCK.lock().await;
+    rig.plugins.service.activate();
+    let agent = rig.import(&project, "workflows/weekly-report.yaml");
+    let reference = give_file(&rig, &agent, "brief.txt", "the brief of week 52").await;
+    let going = rig.harness.db.insert_run(&agent.id, agent.current_version, RunTrigger::Test).unwrap();
+
+    let folders = rig.run_folders(&agent);
+    assert!(folders.plugin_env.defaults.is_empty(), "{:?}", folders.plugin_env.defaults);
+    assert!(!project.join("uploads").exists());
+    assert_eq!(read_given(&rig, &agent, &reference).await, "the brief of week 52");
+
+    // The run ended (paused, waiting for an answer): the next run moves the files.
+    rig.harness.db.mark_run_paused(&going.id, "{}", &json!([])).unwrap();
+    let folders = rig.run_folders(&agent);
+    crate::plugins::active::publish(None);
+    assert_eq!(folder_values(&folders.plugin_env.defaults), [project.clone(), project.join("reports")]);
+    assert_eq!(read_given(&rig, &agent, &reference).await, "the brief of week 52");
 }
