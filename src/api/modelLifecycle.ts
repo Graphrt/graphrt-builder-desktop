@@ -71,11 +71,31 @@ export interface ProjectWorkflowClosing {
   models: ClosingModel[]
 }
 
+/** The files of an imported project the person has to change (mirrors `commands::cost::ProjectFiles`). */
+export interface ProjectFiles {
+  /** The person lets the app write the folder: the switch writes the main workflow there too. */
+  writesFolder: boolean
+  /** The main workflow, relative to the project folder. */
+  mainFile: string
+  /** `graphrt.yaml` sets this closing model (`provider/name`) for every AI step. */
+  configModel: string | null
+}
+
+/** A helper agent this agent asks that uses listed models. */
+export interface HelperClosing {
+  agentId: string
+  name: string
+  models: ClosingModel[]
+}
+
 /** What the agent note shows (mirrors `commands::cost::AgentClosingModels`). */
 export interface AgentClosingModels {
   models: ClosingModel[]
   settingChanges: SettingChange[]
   projectWorkflows: ProjectWorkflowClosing[]
+  /** For an imported project. Absent in answers of older backends. */
+  project?: ProjectFiles | null
+  helpers?: HelperClosing[]
 }
 
 /** The saved default model when it is on the list, else null. */

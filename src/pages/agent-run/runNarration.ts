@@ -65,6 +65,8 @@ interface NarrationState {
   actionTitlesByPause: Map<string, ReadonlyMap<string, string>>
   /** The name of a helper agent, `null` when unknown. */
   nameOfHelper: (agentId: string) => string | null
+  /** Helper line key → the closed model its own step failed on (the line of the helper says so). */
+  helperClosedModels: Map<string, ClosedModelFailure>
 }
 
 function setLine(state: NarrationState, key: string, text: string, changes: Partial<NarrationLine> = {}): void {
@@ -189,7 +191,9 @@ function handleAbilityProgress(state: NarrationState, record: RunEventRecord, fr
     // A workflow of an imported project (a `workflow` step), not a helper agent.
     const workflow = isProjectWorkflow(state, agentId)
     if (name === 'subagent_finished') setLine(state, key, workflow ? t.workflowDone(agentId) : t.helperDone(helperName), { tone: 'ok' })
-    else if (name === 'subagent_failed') setLine(state, key, workflow ? t.workflowFailed(agentId) : t.helperFailed(helperName), { tone: 'danger' })
+    else if (name === 'subagent_failed') {
+      setLine(state, key, workflow ? t.workflowFailed(agentId) : t.helperFailed(helperName), { tone: 'danger', closedModel: state.helperClosedModels.get(key) ?? null })
+    }
     else if (name === 'subagent_paused') setLine(state, key, workflow ? t.workflowWaiting(agentId) : t.helperWaiting(helperName), { tone: 'amber' })
     return true
   }
@@ -223,12 +227,15 @@ function handleAbilityProgress(state: NarrationState, record: RunEventRecord, fr
   return false
 }
 
-/** A helper agent started: its first event under its own frame says so. */
+/** A helper agent started: its first event under its own frame says so. A step of it that failed on a closed model is
+ * kept for the helper's line. */
 function handleHelperStart(state: NarrationState, record: RunEventRecord, frame: string): void {
   const segment = frame.split('/').find((part) => /^[^./[\]]+\.[^/[\]]+\[\d+\]$/.test(part))
   if (!segment) return
   const parentFrame = frame.slice(0, frame.indexOf(segment)).replace(/\/$/, '')
   const key = `helper:${parentFrame}|${segment}`
+  const closedModel = record.event.type === 'node_failed' ? readClosedModel(record.event.closed_model) : null
+  if (closedModel) state.helperClosedModels.set(key, closedModel)
   if (state.lines.has(key) || record.event.type !== 'node_started') return
   const agentId = segment.slice(segment.indexOf('.') + 1, segment.lastIndexOf('['))
   const t = messages().abilities
@@ -358,6 +365,7 @@ export function buildRunNarration(template: RunStepTemplate[], events: RunEventR
     runStartedAt: events[0]?.createdAt ?? null,
     actionTitlesByPause: new Map(),
     nameOfHelper,
+    helperClosedModels: new Map(),
   }
   for (const record of events) {
     const { type, node_id: nodeId } = record.event

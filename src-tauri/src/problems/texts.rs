@@ -266,7 +266,21 @@ impl ProblemTexts {
             format!("Run berhenti di {step}, karena {model} tidak menjawab lagi. Aplikasi menyarankan {replacement}. {nothing_after}"),
         )
     }
-    pub(super) fn closed_model_fix(self, replacement: &str) -> String {
+    /// `workflow`: the step is in that workflow of the imported project; `helper`: in that helper agent (empty: the
+    /// agent's own step).
+    pub(super) fn closed_model_fix(self, replacement: &str, workflow: &str, helper: &str) -> String {
+        if !workflow.is_empty() {
+            return self.pick(
+                format!("Change the model to {replacement} in the file of the project workflow {workflow}"),
+                format!("Ganti modelnya ke {replacement} di file workflow proyek {workflow}"),
+            );
+        }
+        if !helper.is_empty() {
+            return self.pick(
+                format!("Open the agent {helper} and switch its steps to {replacement} with one click"),
+                format!("Buka agent {helper} dan ganti langkahnya ke {replacement} dengan satu klik"),
+            );
+        }
         self.pick(
             format!("Open the agent and switch its steps to {replacement} with one click"),
             format!("Buka agent ini dan ganti langkahnya ke {replacement} dengan satu klik"),

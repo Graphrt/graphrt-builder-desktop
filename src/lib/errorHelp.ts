@@ -109,14 +109,25 @@ export interface ClosedModelFailure {
   /** `YYYY-MM-DD`. */
   closes: string
   replacement: string
+  /** The step is in this workflow of the imported project: its file has to change (the switch does not). */
+  workflow?: string
+  /** The step is in this helper agent (its name). */
+  helper?: string
 }
 
 /** A `closed_model` value read from an event, or null when it is not one. */
 export function readClosedModel(value: unknown): ClosedModelFailure | null {
   if (!value || typeof value !== 'object') return null
-  const { provider, model, closes, replacement } = value as Record<string, unknown>
+  const { provider, model, closes, replacement, workflow, helper } = value as Record<string, unknown>
   if (typeof provider !== 'string' || typeof model !== 'string' || typeof closes !== 'string' || typeof replacement !== 'string') return null
-  return { provider, model, closes, replacement }
+  return {
+    provider,
+    model,
+    closes,
+    replacement,
+    ...(typeof workflow === 'string' ? { workflow } : {}),
+    ...(typeof helper === 'string' ? { helper } : {}),
+  }
 }
 
 /** A closing day (`YYYY-MM-DD`) as people write it in the app's language: "14 January 2027", "14 Januari 2027". */
@@ -139,7 +150,11 @@ export function explainClosedModel(failure: ClosedModelFailure): ErrorHelp {
   return {
     family: 'modelClosed',
     headline: t.errorHeadline(vendorName(failure.provider), failure.model, formatClosingDay(failure.closes)),
-    nextStep: t.errorNextStep(failure.replacement),
+    nextStep: failure.workflow
+      ? t.errorNextStepWorkflow(failure.workflow, failure.replacement)
+      : failure.helper
+        ? t.errorNextStepHelper(failure.helper, failure.replacement)
+        : t.errorNextStep(failure.replacement),
     remedy: null,
   }
 }

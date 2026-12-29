@@ -293,7 +293,7 @@ export function BuilderAgentPanel({
               {onlineView && onlineView.deployment.status !== 'failed' ? `on ${onlineView.providerName}` : messages().builder.startedByHand}
             </span>
           </div>
-          {activeTab === 'steps' && <AgentClosingModelsNotice agent={agent} isOnline={onlineView !== null && onlineView.deployment.status !== 'failed'} onlineHasChanges={onlineView?.hasChanges ?? false} onSwitched={onAbilitiesSaved} />}
+          {activeTab === 'steps' && <AgentClosingModelsNotice agent={agent} isOnline={onlineView !== null && onlineView.deployment.status !== 'failed'} onlineHasChanges={onlineView?.hasChanges ?? false} onlineVersion={onlineView?.deployment.deployedAgentVersion ?? null} onSwitched={onAbilitiesSaved} />}
           {activeTab === 'steps' && onlineView && (getHost().kind === 'web' ? <StudioEnvironments agentId={agent.id} agentName={agent.name} onChange={() => void deployment.reload()} /> : <AgentOnlinePanel agentId={agent.id} agentName={agent.name} view={onlineView} onViewChange={deployment.setView} />)}
           {activeTab === 'steps' && (
             <StepsTabContent

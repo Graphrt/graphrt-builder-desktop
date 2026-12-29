@@ -631,3 +631,38 @@ fn a_shut_down_model_is_explained_with_the_replacement_in_both_languages_also_in
     assert!(report.explanation.contains("Aplikasi menyarankan gpt-5.4-mini"), "{}", report.explanation);
     assert!(!report.explanation.contains("shut down the model"), "no English in Indonesian: {}", report.explanation);
 }
+
+/// The kind the app set from its list comes before the guesses from the text: `claude-3-haiku-20240307` holds a 403,
+/// a backup's error holds the main model's timeout, and a step of a project workflow is fixed in its file.
+#[test]
+fn a_shut_down_model_comes_before_the_guesses_from_the_text() {
+    let fixture = Fixture::new();
+    let agent = fixture.agent("Answers", SIMPLE_ANSWER);
+    let events = |closed: Json, error: &str| {
+        vec![
+            json!({"type": "run_started"}),
+            json!({"type": "node_started", "node_id": "answer_question", "kind": "llm", "title": "Answer the question"}),
+            json!({"type": "node_failed", "node_id": "answer_question", "error": error, "error_type": "model_closed", "closed_model": closed, "handled": false}),
+            json!({"type": "run_failed", "error": error, "error_type": "model_closed", "closed_model": closed}),
+        ]
+    };
+    let haiku = json!({"provider": "anthropic", "model": "claude-3-haiku-20240307", "closes": "2026-04-20", "replacement": "claude-haiku-5-5"});
+    let run = fixture.finished_run(
+        &agent,
+        RunTrigger::Schedule,
+        RunStatus::Failed,
+        &events(haiku, "Anthropic shut down the model claude-3-haiku-20240307 on 20 April 2026."),
+    );
+    let report = failed_run_report(&fixture.db, &run.id).unwrap();
+    assert_eq!(report.title, "Anthropic shut down claude-3-haiku-20240307 on 20 April 2026");
+    let backup = json!({"provider": "openai", "model": "gpt-4o-mini", "closes": "2027-01-14", "replacement": "gpt-5.4-mini", "workflow": "store-total"});
+    let run = fixture.finished_run(
+        &agent,
+        RunTrigger::Schedule,
+        RunStatus::Failed,
+        &events(backup, "after anthropic/claude-haiku-5-5 (upstream request timeout); openai/gpt-4o-mini: not found"),
+    );
+    let report = failed_run_report(&fixture.db, &run.id).unwrap();
+    assert_eq!(report.title, "OpenAI shut down gpt-4o-mini on 14 January 2027");
+    assert_eq!(report.fix_steps[0], "Change the model to gpt-5.4-mini in the file of the project workflow store-total");
+}

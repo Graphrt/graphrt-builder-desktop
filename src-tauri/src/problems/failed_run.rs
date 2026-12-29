@@ -196,6 +196,23 @@ pub(super) fn explain_failure(texts: ProblemTexts, run: &Run, facts: &FailureFac
             fix_action: None,
         };
     }
+    // The app set this kind from its own list and the date: certain, unlike the guesses from the text below (a
+    // model name such as claude-3-haiku-20240307 holds a 403).
+    if let Some(closed) = facts.closed_model.as_ref().filter(|_| error_type == "model_closed") {
+        let text = |field: &str| closed.get(field).and_then(Json::as_str).unwrap_or_default().to_owned();
+        let (provider, model, closes, replacement) =
+            (text("provider"), text("model"), text("closes"), text("replacement"));
+        return FailureExplanation {
+            title: texts.closed_model_title(&provider, &model, &closes),
+            explanation: texts.closed_model_detail(&step.to_lowercase(), &model, &replacement, nothing_after),
+            fix_steps: vec![texts.closed_model_fix(&replacement, &text("workflow"), &text("helper")), retry_step],
+            fix_action: Some(ProblemAction::for_agent(
+                ProblemActionKind::OpenBuilder,
+                &texts.open_builder(),
+                &run.agent_id,
+            )),
+        };
+    }
     if is_missing_plugin_runtime(&lowered) {
         return FailureExplanation {
             title: texts.plugin_runtime_missing_title(),
@@ -223,21 +240,6 @@ pub(super) fn explain_failure(texts: ProblemTexts, run: &Run, facts: &FailureFac
             fix_action: Some(ProblemAction::for_agent(
                 ProblemActionKind::OpenBuilder,
                 &texts.open_step(),
-                &run.agent_id,
-            )),
-        };
-    }
-    if let Some(closed) = facts.closed_model.as_ref().filter(|_| error_type == "model_closed") {
-        let text = |field: &str| closed.get(field).and_then(Json::as_str).unwrap_or_default().to_owned();
-        let (provider, model, closes, replacement) =
-            (text("provider"), text("model"), text("closes"), text("replacement"));
-        return FailureExplanation {
-            title: texts.closed_model_title(&provider, &model, &closes),
-            explanation: texts.closed_model_detail(&step.to_lowercase(), &model, &replacement, nothing_after),
-            fix_steps: vec![texts.closed_model_fix(&replacement), retry_step],
-            fix_action: Some(ProblemAction::for_agent(
-                ProblemActionKind::OpenBuilder,
-                &texts.open_builder(),
                 &run.agent_id,
             )),
         };

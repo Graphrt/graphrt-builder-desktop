@@ -134,7 +134,6 @@ pub fn apply_model_changes(
             })
         })
         .collect::<AppResult<Vec<_>>>()?;
-    // Saving fits each step to what its new model takes (`agent_graph::model_fit`).
     let changed = with_models(&flow_yaml, &switches)?;
     crate::flow::compile_flow(&changed)?;
     let summary = match switches.as_slice() {
@@ -152,16 +151,41 @@ pub struct ProjectWorkflowClosing {
     pub models: Vec<ClosingModel>,
 }
 
+/// The files of an imported project the switch cannot leave as they are: the folder wins over the app's copy
+/// when a file in it changes.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectFiles {
+    /// The person lets the app write the folder: the switch writes the main workflow there too.
+    pub writes_folder: bool,
+    /// The main workflow, relative to the project folder.
+    pub main_file: String,
+    /// `graphrt.yaml` sets this closing model (`provider/name`) for every AI step: that line wins over the files.
+    pub config_model: Option<String>,
+}
+
+/// A helper agent this agent asks that uses listed models: it is switched on its own page.
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HelperClosing {
+    pub agent_id: String,
+    pub name: String,
+    pub models: Vec<ClosingModel>,
+}
+
 /// What the agent note shows: the listed models of the agent, the settings the switch would change with them,
-/// and the workflows of an imported project that name listed models too.
+/// the workflows of an imported project and the helper agents that name listed models too.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentClosingModels {
     pub models: Vec<ClosingModel>,
-    /// What the one-click switch changes besides the names (settings the new models refuse), and what a backup
-    /// model refuses of its step's settings.
+    /// What the one-click switch changes besides the names (settings the new models refuse), what a backup model
+    /// refuses of its step's settings, and the steps it leaves on their model.
     pub setting_changes: Vec<FitChange>,
     pub project_workflows: Vec<ProjectWorkflowClosing>,
+    /// For an imported project: which of its files the person has to change.
+    pub project: Option<ProjectFiles>,
+    pub helpers: Vec<HelperClosing>,
 }
 
 /// The models of the agent (its current version, or `version`) that their vendor shut down or will shut down
@@ -204,7 +228,34 @@ pub(crate) fn closing_models_of(
             }
         }
     }
-    Ok(AgentClosingModels { models, setting_changes, project_workflows })
+    let project =
+        (!models.is_empty() || !project_workflows.is_empty()).then(|| project_files(db, agent_id, today)).flatten();
+    let mut helpers = Vec::new();
+    for helper_id in crate::agent_graph::abilities::listed_helpers(&flow_yaml).unwrap_or_default() {
+        let Ok(helper) = db.get_agent(&helper_id) else { continue };
+        let found = closing_models::closing_models(&helper.flow_yaml, today).unwrap_or_default();
+        if !found.is_empty() {
+            helpers.push(HelperClosing { agent_id: helper.id, name: helper.name, models: found });
+        }
+    }
+    Ok(AgentClosingModels { models, setting_changes, project_workflows, project, helpers })
+}
+
+/// The files of the agent's imported project (`None` for any other agent, or one the app made).
+fn project_files(db: &crate::storage::Database, agent_id: &str, today: chrono::NaiveDate) -> Option<ProjectFiles> {
+    let record = crate::projects::store::load(db, agent_id).ok().flatten().filter(|record| !record.built)?;
+    let config_model = crate::projects::config::find(&record.folder)
+        .ok()
+        .flatten()
+        .and_then(|config| config.model)
+        .map(|(provider, name)| (provider.registry_name(), name))
+        .filter(|(provider, name)| crate::model_lifecycle::closing(provider, name, today).is_some())
+        .map(|(provider, name)| format!("{provider}/{name}"));
+    Some(ProjectFiles {
+        writes_folder: crate::projects::write_back::allowed(db, agent_id),
+        main_file: record.main,
+        config_model,
+    })
 }
 /// Moves every model of the agent that its vendor shut down or will shut down soon to its replacement, in every
 /// step and every place a step names one (backups, memory, summaries), as one new version of the agent (the old
@@ -232,9 +283,16 @@ pub(crate) fn replace_closing_models_on(
     let Some((changed, _)) = closing_models::replace_closing_models(&agent.flow_yaml, today)? else {
         return Err(AppError::InvalidInput("this agent uses no model that is closing".into()));
     };
+    if changed == agent.flow_yaml {
+        // Every listed step stays on its model (its prompt ends with an Assistant message): the dialog said why.
+        return Err(AppError::InvalidInput("no step could be switched: change the steps the list names first".into()));
+    }
     crate::flow::compile_flow(&changed)?;
     let moves: Vec<String> =
         found.iter().map(|model| format!("{} to {}", model.closing.model, model.closing.replacement)).collect();
     let summary = format!("Moved off closing models: {}", moves.join(", "));
-    db.update_agent_flow_from_version(agent_id, agent.current_version, &changed, &summary)
+    let saved = db.update_agent_flow_from_version(agent_id, agent.current_version, &changed, &summary)?;
+    // The project folder follows, as after Restore: when the person lets the app write it (or the builder made it).
+    crate::projects::sync_saved(db, &saved);
+    Ok(saved)
 }

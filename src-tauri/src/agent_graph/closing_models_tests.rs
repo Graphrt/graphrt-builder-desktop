@@ -183,7 +183,7 @@ fn switching_claude_drops_what_the_new_model_refuses_and_says_so() {
     );
     // The dated name's price is the price of its model.
     let found = closing_models(OPUS_4_5, day("2027-01-13")).unwrap();
-    assert_eq!(found[0].model, "claude-opus-4-5-20251101");
+    assert_eq!(found[0].closing.model, "claude-opus-4-5-20251101");
     assert_eq!(found[0].price, Some(Price { input: 5.0, output: 25.0 }));
 }
 
@@ -226,4 +226,25 @@ fn only_the_model_that_failed_is_named() {
         Some("claude-sonnet-4-5".to_owned())
     );
     assert_eq!(closed_model_of_failure(&own, "reply", "timeout", refused, after), None);
+}
+
+/// graphrt names the model that failed as `provider/model: `: a name only counts where it starts, so Azure
+/// OpenAI's `azure-openai/gpt-4o-mini` is never read as OpenAI's `openai/gpt-4o-mini`, in either order.
+#[test]
+fn an_azure_refusal_is_never_blamed_on_openai() {
+    let flow = |main: &str, backup: &str| {
+        format!(
+            "version: \"1\"\nname: pair\ngraph:\n  nodes:\n    - {{ id: start, type: start }}\n    - {{ id: write, type: llm, model: {{ provider: {main}, name: gpt-4o-mini, fallbacks: [ {{ provider: {backup}, name: gpt-4o-mini }} ] }}, prompt_template: [ {{ role: user, text: hi }} ] }}\n    - {{ id: end, type: end, outputs: [] }}\n  edges:\n    - {{ source: start, target: write }}\n    - {{ source: write, target: end }}\n"
+        )
+    };
+    let after = day("2027-01-20");
+    let azure_main = flow("azure-openai", "openai");
+    let refused = "bad request: azure-openai/gpt-4o-mini: Unsupported parameter";
+    assert_eq!(closed_model_of_failure(&azure_main, "write", "model_bad_request", refused, after), None);
+    let openai_main = flow("openai", "azure-openai");
+    let backup_refused = "after openai/gpt-4o-mini (server error); azure-openai/gpt-4o-mini: refused";
+    assert_eq!(closed_model_of_failure(&openai_main, "write", "model_bad_request", backup_refused, after), None);
+    let openai_refused = "after azure-openai/gpt-4o-mini (server error); openai/gpt-4o-mini: The model does not exist";
+    let blamed = closed_model_of_failure(&azure_main, "write", "model_bad_request", openai_refused, after).unwrap();
+    assert_eq!((blamed.provider.as_str(), blamed.model.as_str()), ("openai", "gpt-4o-mini"));
 }

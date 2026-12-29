@@ -63,9 +63,19 @@ struct DriveState {
     reached_terminal_event: bool,
     /// The documents of the run, read the first time a model step of each fails: `""` for the run's own, else the
     /// helper agent or project workflow a frame names (`None` when it could not be read).
-    flows: HashMap<String, Option<String>>,
+    flows: HashMap<String, Option<RunFlow>>,
     /// The step that ended the run failed because its vendor shut its model down.
     closed_failure: Option<ClosedModelFailure>,
+}
+
+/// One document of a run and where it comes from.
+#[derive(Clone)]
+struct RunFlow {
+    yaml: String,
+    /// A workflow of the agent's imported project (by name).
+    project_workflow: Option<String>,
+    /// A helper agent (by name).
+    helper: Option<String>,
 }
 
 /// What the task does next.
@@ -163,21 +173,26 @@ impl RunDriver {
 
     /// A step that failed because the vendor shut its model down (the list and the date say so, never the provider's
     /// words; see `closing_models::closed_model_of_failure`): the step's and the run's failure become `model_closed`,
-    /// with a plain sentence and `closed_model` (which model, since when, what to switch to). A loop or iteration
-    /// that failed because of such a step says the same. Returns that, `None` for any other event.
+    /// with a plain sentence and `closed_model` (which model, since when, what to switch to, and the project workflow
+    /// or helper agent it is in). A loop, an iteration or a `workflow` step that failed because of such a step says
+    /// the same. Returns that, `None` for any other event.
     fn note_closed_model(&self, state: &mut DriveState, event: &mut Event) -> Option<ClosedModelFailure> {
         match event {
             Event::NodeFailed { frame, node_id, error, error_type, handled, .. }
                 if error_type == "model_bad_request" || error_type == "price_missing" =>
             {
                 let workflow = crate::run_budget::helper_of_frame(frame).unwrap_or_default().to_owned();
-                let own = self.flow_of(state, &workflow).and_then(|flow| {
-                    closing_models::closed_model_of_failure(&flow, node_id, error_type, error, (self.today)())
-                });
-                // A container (loop, iteration) fails with the kind of the step inside it that failed.
-                let failure = own.or_else(|| {
-                    let container = self.flow_of(state, &workflow).is_some_and(|flow| is_container(&flow, node_id));
-                    container.then(|| state.closed_failure.clone()).flatten()
+                let failure = self.flow_of(state, &workflow).and_then(|flow| {
+                    let own =
+                        closing_models::closed_model_of_failure(&flow.yaml, node_id, error_type, error, (self.today)());
+                    let own = own.map(|failure| ClosedModelFailure {
+                        workflow: flow.project_workflow.clone(),
+                        helper: flow.helper.clone(),
+                        ..failure
+                    });
+                    // A container (loop, iteration, a project's `workflow` step) fails with the kind of the step
+                    // inside it that failed.
+                    own.or_else(|| is_container(&flow.yaml, node_id).then(|| state.closed_failure.clone()).flatten())
                 });
                 if !*handled {
                     state.closed_failure = failure.clone();
@@ -206,17 +221,22 @@ impl RunDriver {
 
     /// The document of `workflow` in this run: the run's own version for `""`, else a workflow of its imported
     /// project with that name, else the helper agent with that id.
-    fn flow_of(&self, state: &mut DriveState, workflow: &str) -> Option<String> {
+    fn flow_of(&self, state: &mut DriveState, workflow: &str) -> Option<RunFlow> {
         if !state.flows.contains_key(workflow) {
             let flow = self.db.get_run(&state.run_id).and_then(|run| {
                 let agent = self.db.get_agent(&run.agent_id)?;
+                let own = |yaml| RunFlow { yaml, project_workflow: None, helper: None };
                 if workflow.is_empty() {
-                    return super::preparation::flow_for_version(&self.db, &agent, run.agent_version);
+                    return super::preparation::flow_for_version(&self.db, &agent, run.agent_version).map(own);
                 }
                 let project = crate::projects::run_for_version(&self.db, &agent.id, run.agent_version)?;
                 match project.and_then(|project| project.linked.into_iter().find(|(name, _)| name == workflow)) {
-                    Some((_, flow)) => Ok(flow),
-                    None => self.db.get_agent(workflow).map(|helper| helper.flow_yaml),
+                    Some((name, yaml)) => Ok(RunFlow { yaml, project_workflow: Some(name), helper: None }),
+                    None => self.db.get_agent(workflow).map(|helper| RunFlow {
+                        yaml: helper.flow_yaml,
+                        project_workflow: None,
+                        helper: Some(helper.name),
+                    }),
                 }
             });
             let flow =
@@ -420,7 +440,7 @@ fn is_container(flow_yaml: &str, node_id: &str) -> bool {
     nodes.and_then(Json::as_array).is_some_and(|nodes| {
         nodes.iter().any(|node| {
             node.get("id").and_then(Json::as_str) == Some(node_id)
-                && matches!(node.get("type").and_then(Json::as_str), Some("iteration" | "loop"))
+                && matches!(node.get("type").and_then(Json::as_str), Some("iteration" | "loop" | "workflow"))
         })
     })
 }

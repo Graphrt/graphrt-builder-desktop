@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isBackendErrorWithCode } from '@/api/client'
-import { listClosingModels, replaceClosingModels, type ClosingModel, type ClosingStep, type SettingChange } from '@/api/modelLifecycle'
+import { listClosingModels, replaceClosingModels, type AgentClosingModels, type ClosingModel, type ClosingStep, type SettingChange } from '@/api/modelLifecycle'
 import { getAgentQuality } from '@/api/quality'
 import type { Agent } from '@/api/types'
 import { ConfirmChangeDialog } from '@/components/ConfirmChangeDialog'
@@ -15,29 +15,52 @@ import { describeError } from '@/lib/agentDisplay'
 import { formatClosingDay, vendorName } from '@/lib/errorHelp'
 import { agentPath } from '@/routes'
 
-function describeSteps(steps: ClosingStep[]): string {
-  const t = messages().modelClosing
-  return steps
-    .map((step) => {
-      const name = step.title ?? step.id
-      const place = t.places[step.place]
-      return place ? t.stepWithPlace(name, place) : name
-    })
-    .join(', ')
+function stepNames(steps: ClosingStep[]): string {
+  return [...new Set(steps.map((step) => step.title ?? step.id))].join(', ')
 }
 
-/** Which model, in which steps, closing or closed when, and what that does in each place it is named. */
+/**
+ * Which model, closing or closed when, and one sentence per place it is named with the steps there: a closed
+ * backup, memory or summary model does not stop a step the way its own model does.
+ */
 export function describeClosingLine(model: ClosingModel): string {
   const t = messages().modelClosing
   const vendor = vendorName(model.provider)
   const day = formatClosingDay(model.closes)
-  const steps = describeSteps(model.steps)
-  if (model.answeredBy && model.closed) return t.agentLineAnswered(model.model, vendor, day, steps, model.answeredBy)
-  const line = model.closed ? t.agentLineClosed(model.model, vendor, day, steps) : t.agentLineCloses(model.model, vendor, day, steps)
-  // A closed backup, memory or summary model does not stop a step the way its own model does: each says what it does.
-  const places = [...new Set(model.steps.map((step) => step.place))]
+  if (model.answeredBy && model.closed) return t.agentLineAnswered(model.model, vendor, day, stepNames(model.steps), model.answeredBy)
+  const line = model.closed ? t.agentLineClosed(model.model, vendor, day) : t.agentLineCloses(model.model, vendor, day)
   const effects = t.effects[model.closed ? 'after' : 'before']
-  return [line, ...places.map((place) => effects[place]).filter(Boolean)].join(' ')
+  const places = [...new Set(model.steps.map((step) => step.place))]
+  return [line, ...places.map((place) => effects[place]?.(stepNames(model.steps.filter((step) => step.place === place))))].filter(Boolean).join(' ')
+}
+
+/** One listed model: what happens where, the suggestion and both prices. */
+function ClosingModelLine({ model }: { model: ClosingModel }) {
+  return (
+    <li className="flex flex-col gap-1">
+      <span className="leading-normal text-body">
+        {describeClosingLine(model)} {messages().modelClosing.agentSuggested(model.replacement)}
+      </span>
+      <ClosingModelPrices closing={model} />
+    </li>
+  )
+}
+
+/** What the person changes in an imported project's files themselves (the switch writes only the main workflow). */
+export function projectSentences(closing: AgentClosingModels): string[] {
+  const t = messages().modelClosing
+  const project = closing.project
+  if (!project) return []
+  if (getHost().kind === 'web') return [t.projectCopy]
+  const sentences: string[] = []
+  if (closing.models.length > 0) sentences.push(project.writesFolder ? t.projectWritten(project.mainFile) : t.projectKept(project.mainFile))
+  if (closing.projectWorkflows.length > 0) sentences.push(t.projectWorkflowFiles)
+  if (project.configModel) sentences.push(t.projectConfigModel(project.configModel))
+  return sentences
+}
+
+function modelNames(models: ClosingModel[]): string {
+  return models.map((model) => model.model).join(', ')
 }
 
 /** A setting change of the switch in plain words. */
@@ -86,6 +109,8 @@ interface AgentClosingModelsNoticeProps {
   isOnline: boolean
   /** The online copy runs another release than the one in use (Update with latest changes puts it online). */
   onlineHasChanges?: boolean
+  /** The agent version the online copy runs: its listed models keep the note up until it is moved too. */
+  onlineVersion?: number | null
   /** After the switch saved a new version: reload the agent, its steps and the chat. */
   onSwitched?: () => void
 }
@@ -123,39 +148,76 @@ function OnlineNext({ agent, onlineHasChanges, isSwitched }: { agent: Agent; onl
  * The agent uses a model its vendor shut down or will shut down soon, in any step or any place a step names one
  * (backups, memory, summaries): which model, when, what that does there, the suggested replacement and both
  * prices, and one switch for all of them as a new version (asked first: the new model can cost more, and the
- * dialog says which settings the new models refuse and are changed). A workflow of an imported project is named,
- * because the switch cannot write project files. An online agent is led through releasing the new version and
- * updating the online copy. Nothing when the agent uses no such model.
+ * dialog says which settings the new models refuse and are changed). The workflows of an imported project and the
+ * files to change there, and the helper agents on such a model, are named too. An online agent is led through
+ * releasing the new version and updating the online copy, and the note stays while the version online still names
+ * such a model. Nothing when none of them does.
  */
-export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = false, onSwitched }: AgentClosingModelsNoticeProps) {
+export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = false, onlineVersion = null, onSwitched }: AgentClosingModelsNoticeProps) {
   const closingState = useAsyncData(() => listClosingModels(agent.id), [agent.id, agent.currentVersion])
+  // The version online can still name a listed model after the current one was switched.
+  const otherOnlineVersion = isOnline && onlineVersion !== null && onlineVersion !== agent.currentVersion ? onlineVersion : null
+  const onlineState = useAsyncData(
+    () => (otherOnlineVersion === null ? Promise.resolve(null) : listClosingModels(agent.id, otherOnlineVersion)),
+    [agent.id, otherOnlineVersion],
+  )
   const { canChange, reason } = useCanChange(agent.id)
   const [isAsking, setIsAsking] = useState(false)
   const [isSwitching, setIsSwitching] = useState(false)
   const [switchError, setSwitchError] = useState<string | null>(null)
   const [hasSwitched, setHasSwitched] = useState(false)
   const t = messages().modelClosing
-  const models = closingState.data?.models ?? []
-  const projectWorkflows = closingState.data?.projectWorkflows ?? []
-  const settingChanges = closingState.data?.settingChanges ?? []
+  const closing: AgentClosingModels = closingState.data ?? { models: [], settingChanges: [], projectWorkflows: [] }
+  const { models, projectWorkflows } = closing
+  const helpers = closing.helpers ?? []
+  const onlineModels = onlineState.data?.models ?? []
 
-  const projectLines = projectWorkflows.map((workflow) => (
-    <span key={workflow.workflow} className="leading-normal text-body">
-      {t.projectWorkflow(workflow.workflow, workflow.models.map((model) => model.model).join(', '))}
-    </span>
-  ))
+  const extraLines = (
+    <>
+      {projectWorkflows.map((workflow) => (
+        <div key={workflow.workflow} className="flex flex-col gap-1">
+          <span className="font-medium">{t.projectWorkflow(workflow.workflow)}</span>
+          <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            {workflow.models.map((model) => (
+              <ClosingModelLine key={`${model.provider}/${model.model}`} model={model} />
+            ))}
+          </ul>
+        </div>
+      ))}
+      {projectSentences(closing).map((sentence) => (
+        <span key={sentence} className="leading-normal text-body">
+          {sentence}
+        </span>
+      ))}
+      {helpers.map((helper) => (
+        <span key={helper.agentId} className="leading-normal text-body">
+          <Link to={agentPath('builder', helper.agentId)} className="font-medium">
+            {helper.name}
+          </Link>{' '}
+          {t.helperUses(modelNames(helper.models))}
+        </span>
+      ))}
+      {helpers.length > 0 && isOnline && <span className="leading-normal text-body">{t.helperOnline}</span>}
+      {otherOnlineVersion !== null && onlineModels.length > 0 && (
+        <span className="leading-normal text-body">{t.onlineVersionUses(otherOnlineVersion, modelNames(onlineModels))}</span>
+      )}
+    </>
+  )
+  const everyModel = [...models, ...projectWorkflows.flatMap((workflow) => workflow.models), ...helpers.flatMap((helper) => helper.models), ...onlineModels]
+  const answeredOnly = everyModel.length > 0 && everyModel.every((model) => model.closed && model.answeredBy === model.replacement)
+  const title = answeredOnly ? t.agentTitleAnswered : everyModel.some((model) => model.closed) ? t.agentTitleAfter : t.agentTitleBefore
 
   if (models.length === 0) {
-    if (!hasSwitched && projectWorkflows.length === 0) return null
+    if (!hasSwitched && everyModel.length === 0) return null
     return (
-      <ClosingNoticeBox title={hasSwitched ? t.switched : t.agentTitleBefore}>
+      <ClosingNoticeBox title={hasSwitched && everyModel.length === 0 ? t.switched : title}>
         {hasSwitched && (
           <Link to={agentPath('versionHistory', agent.id)} className="text-[13px] font-medium">
             {t.versionHistory}
           </Link>
         )}
-        {projectLines}
-        {hasSwitched && isOnline && <OnlineNext agent={agent} onlineHasChanges={onlineHasChanges} isSwitched />}
+        {extraLines}
+        {(hasSwitched || onlineModels.length > 0) && isOnline && <OnlineNext agent={agent} onlineHasChanges={onlineHasChanges} isSwitched />}
       </ClosingNoticeBox>
     )
   }
@@ -177,21 +239,16 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
     }
   }
 
-  const anyClosed = models.some((model) => model.closed)
-  const changes = describeSettingChanges(settingChanges)
+  const changes = describeSettingChanges(closing.settingChanges)
+  const samePrice = models.every((model) => model.answeredBy === model.replacement)
   return (
-    <ClosingNoticeBox title={anyClosed ? t.agentTitleAfter : t.agentTitleBefore}>
+    <ClosingNoticeBox title={title}>
       <ul className="m-0 flex list-none flex-col gap-3 p-0">
         {models.map((model) => (
-          <li key={`${model.provider}/${model.model}`} className="flex flex-col gap-1">
-            <span className="leading-normal text-body">
-              {describeClosingLine(model)} {t.agentSuggested(model.replacement)}
-            </span>
-            <ClosingModelPrices closing={model} />
-          </li>
+          <ClosingModelLine key={`${model.provider}/${model.model}`} model={model} />
         ))}
       </ul>
-      {projectLines}
+      {extraLines}
       {isOnline && <OnlineNext agent={agent} onlineHasChanges={onlineHasChanges} isSwitched={false} />}
       <Button size="sm" variant="primary" onClick={() => { setSwitchError(null); setIsAsking(true) }} disabled={!canChange || isSwitching} title={canChange ? undefined : (reason ?? undefined)}>
         {t.switchAll}
@@ -210,7 +267,7 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
           onCancel={() => setIsAsking(false)}
           isBusy={isSwitching}
         >
-          <p className="m-0">{t.confirmBody}</p>
+          <p className="m-0">{samePrice ? t.confirmBodySamePrice : t.confirmBody}</p>
           {models.map((model) => (
             <ClosingModelPrices key={`${model.provider}/${model.model}`} closing={model} />
           ))}
@@ -224,6 +281,11 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
               </ul>
             </div>
           )}
+          {projectSentences(closing).map((sentence) => (
+            <p key={sentence} className="m-0">
+              {sentence}
+            </p>
+          ))}
           {getHost().kind !== 'web' && <p className="m-0">{t.confirmSchedule}</p>}
           {isOnline && <p className="m-0">{t.onlineReleaseFirst}</p>}
           {switchError && (

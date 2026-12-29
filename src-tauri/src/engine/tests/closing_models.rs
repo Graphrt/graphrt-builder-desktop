@@ -453,3 +453,69 @@ async fn a_tool_step_on_gpt_6_luna_picked_by_hand_runs_on_this_computer_and_onli
     let raw = json!({"model": "gpt-6-luna", "tools": [{"type": "function"}]});
     assert!(crate::model_rules::fake_openai_refusal(&raw).is_some());
 }
+
+/// A closed model in a workflow of an imported project: the step inside it, the main workflow's `workflow` step and
+/// the run all say so, and name the project workflow whose file has to change (the one-click switch does not
+/// change project files).
+#[tokio::test]
+async fn a_closed_model_in_a_project_workflow_is_explained_up_to_the_run() {
+    const MAIN: &str = "version: \"1\"\nname: shop\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - { id: ask, type: workflow, title: Ask, workflow: answer }\n    - { id: end, type: end, outputs: [ { variable: answer, value_selector: [ask, answer] } ] }\n  edges:\n    - { source: start, target: ask }\n    - { source: ask, target: end }\n";
+    const LINKED: &str = "version: \"1\"\nname: answer\ngraph:\n  nodes:\n    - { id: start, type: start }\n    - { id: write, type: llm, title: Write the answer, model: { provider: openai, name: gpt-4o-mini }, prompt_template: [ { role: user, text: Hi } ] }\n    - { id: end, type: end, outputs: [ { variable: answer, value_selector: [write, text] } ] }\n  edges:\n    - { source: start, target: write }\n    - { source: write, target: end }\n";
+    let server = fake_openai(on_the_day()).await;
+    let harness = harness_on(&server, on_the_day);
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("shop");
+    std::fs::create_dir_all(project.join("workflows")).unwrap();
+    std::fs::write(project.join("workflows/shop.yaml"), MAIN).unwrap();
+    std::fs::write(project.join("workflows/answer.yaml"), LINKED).unwrap();
+    let plugins = crate::plugins::tests::Fixture::new();
+    let agent = crate::projects::import(
+        &project.to_string_lossy(),
+        "workflows/shop.yaml",
+        &plugins.service,
+        &harness.credentials,
+        &harness.db,
+    )
+    .unwrap();
+    let run = harness.runs.start_run(&agent.id, RunTrigger::Manual, json!({})).await.unwrap();
+    wait_for_status(&harness.sink, &run.id, RunStatus::Failed).await;
+    let failed = failed_events(&harness.db, &run.id);
+    assert!(failed.len() >= 3, "{failed:?}");
+    assert!(failed.iter().all(|event| event["error_type"] == "model_closed"), "{failed:?}");
+    let ended = failed.last().unwrap();
+    assert_eq!(ended["type"], "run_failed");
+    assert_eq!(ended["closed_model"]["workflow"], "answer");
+    assert!(ended["error"].as_str().unwrap().contains("in the file of the project workflow answer"), "{ended}");
+    let report = crate::problems::failed_run_report(&harness.db, &run.id).unwrap();
+    assert_eq!(report.fix_steps[0], "Change the model to gpt-5.4-mini in the file of the project workflow answer");
+}
+
+/// The one-click switch on an imported project writes the main workflow file when the person lets the app write the
+/// folder, as Restore does. Otherwise the note names the file the person has to change.
+#[tokio::test]
+async fn the_switch_writes_the_project_folder_when_the_app_may() {
+    let server = fake_openai(before_the_day()).await;
+    let harness = harness_on(&server, before_the_day);
+    let plugins = crate::plugins::tests::Fixture::new();
+    let home = tempfile::tempdir().unwrap();
+    for (folder, allowed) in [("kept", false), ("written", true)] {
+        let project = home.path().join(folder);
+        std::fs::create_dir_all(project.join("workflows")).unwrap();
+        std::fs::write(project.join("workflows/shop.yaml"), answer_flow("gpt-4o-mini")).unwrap();
+        let agent = crate::projects::import(
+            &project.to_string_lossy(),
+            "workflows/shop.yaml",
+            &plugins.service,
+            &harness.credentials,
+            &harness.db,
+        )
+        .unwrap();
+        crate::projects::write_back::set_allowed(&harness.db, &agent.id, allowed).unwrap();
+        let note = crate::commands::cost::closing_models_of(&harness.db, &agent.id, None, before_the_day()).unwrap();
+        let files = note.project.expect("an imported project");
+        assert_eq!((files.main_file.as_str(), files.writes_folder), ("workflows/shop.yaml", allowed));
+        crate::commands::cost::replace_closing_models_on(&harness.db, &agent.id, before_the_day()).unwrap();
+        let file = std::fs::read_to_string(project.join("workflows/shop.yaml")).unwrap();
+        assert_eq!(file.contains("gpt-5.4-mini"), allowed, "{folder}: {file}");
+    }
+}

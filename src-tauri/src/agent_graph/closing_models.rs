@@ -272,6 +272,13 @@ pub struct ClosedModelFailure {
     pub model: String,
     pub closes: NaiveDate,
     pub replacement: String,
+    /// The step is in this workflow of the agent's imported project: its file has to be changed, the one-click
+    /// switch does not change project files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow: Option<String>,
+    /// The step is in this helper agent (its name): that agent has to be switched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub helper: Option<String>,
 }
 
 /// The listed model that made step `node_id` fail, when its vendor shut it down on or before `today`. Only the
@@ -307,7 +314,7 @@ pub fn closed_model_of_failure(
             std::iter::once(main.clone())
                 .chain(backups)
                 .filter_map(|(provider, name)| {
-                    error.rfind(&format!("{provider}/{name}: ")).map(|position| (position, (provider, name)))
+                    named_at(error, &format!("{provider}/{name}: ")).map(|position| (position, (provider, name)))
                 })
                 .max_by_key(|(position, _)| *position)
                 .map_or(main, |(_, model)| model)
@@ -322,7 +329,24 @@ pub fn closed_model_of_failure(
         model: closing.model,
         closes: closing.closes,
         replacement: closing.replacement,
+        workflow: None,
+        helper: None,
     })
+}
+
+/// Where `named` (`provider/model: `) last starts a name in `error`: never in the middle of a longer provider name
+/// (`azure-openai/gpt-4o-mini: ` does not name `openai/gpt-4o-mini`).
+fn named_at(error: &str, named: &str) -> Option<usize> {
+    error
+        .match_indices(named)
+        .map(|(position, _)| position)
+        .filter(|position| {
+            error[..*position]
+                .chars()
+                .next_back()
+                .is_none_or(|before| !(before.is_alphanumeric() || before == '-' || before == '_'))
+        })
+        .last()
 }
 
 /// The company behind a provider, as people know it.
@@ -338,13 +362,20 @@ fn vendor_name(provider: &str) -> &str {
 /// The stored error of a step that failed on a closed model, in plain English (the screens show their own
 /// sentence in the person's language and keep this one under the technical details). `said`: the provider's words.
 pub fn closed_model_message(failure: &ClosedModelFailure, said: &str) -> String {
+    let next = match (&failure.workflow, &failure.helper) {
+        (Some(workflow), _) => format!(
+            "Change the model to {} in the file of the project workflow {workflow}: the one-click switch does not \
+             change project files.",
+            failure.replacement
+        ),
+        (None, Some(helper)) => format!("Open the agent {helper} and switch its steps to {}.", failure.replacement),
+        (None, None) => format!("Open the agent and switch its steps to {}.", failure.replacement),
+    };
     format!(
-        "{vendor} shut down the model {model} on {date}, so this step can no longer run. Open the agent and switch \
-         its steps to {replacement}. {vendor} said: {said}",
+        "{vendor} shut down the model {model} on {date}, so this step can no longer run. {next} {vendor} said: {said}",
         vendor = vendor_name(&failure.provider),
         model = failure.model,
         date = failure.closes.format("%-d %B %Y"),
-        replacement = failure.replacement,
     )
 }
 
