@@ -4,7 +4,7 @@
 //! the page it was read from; see [`crate::model_lifecycle::rule_for`]). One function, [`decide`], says what has to
 //! change for a model: sampling settings it refuses, a thinking budget it refuses, a forced tool call it refuses,
 //! thinking turned off where it cannot be, a reasoning effort it does not know, tools that need
-//! `reasoning_effort: none`. A prompt that ends with an assistant message (a prefill) is refused by some models
+//! `reasoning_effort: none` or thinking off. A prompt that ends with an assistant message (a prefill) is refused by some models
 //! and cannot be fitted: it is only named. It is applied in three places:
 //!
 //! - every request to OpenAI, Anthropic, Gemini or DeepSeek with the person's own key on this computer
@@ -15,12 +15,18 @@
 //!
 //! A saved document is never fitted: it stays as the person or the builder wrote it.
 //!
+//! The app's own requests (the builder, the checks, the judges) also ask a model that thinks by default without
+//! thinking where its rule says so ([`AppRequestModel`], [`app_thinking_off`]): they were written for DeepSeek's
+//! `deepseek-chat`, which did not think.
+//!
 //! Nothing here changes which model is used: only settings the model would answer with a 400.
 
 use std::sync::Arc;
 
 use futures::future::BoxFuture;
-use graphrt_llm::{ChatModel, ChatRequest, ChatStream, LlmError, Role, ToolChoice};
+use graphrt_llm::{
+    ChatModel, ChatRequest, ChatStream, ContentPart, LlmError, Message, ResponseFormat, Role, ToolChoice,
+};
 use serde::Serialize;
 use serde_json::{json, Value as Json};
 
@@ -61,6 +67,8 @@ pub struct Settings {
     pub sends_tools: bool,
     /// The messages end with an assistant message (a prefill).
     pub ends_with_assistant: bool,
+    /// The call asks for an answer of a JSON schema (`response_format` `json_schema`, a step's `structured_output`).
+    pub json_schema: bool,
 }
 
 /// One change a rule asks for.
@@ -86,12 +94,29 @@ pub enum Fix {
     /// Only said, by the one-click switch: the new model thinks by default, and its thinking counts in the step's
     /// output limit, which stays as it is.
     ThinkingCountsInMaxTokens { max_tokens: u64 },
+    /// Turn thinking off (`thinking: {type: disabled}`, a reasoning level is left out). `tools`: because the call
+    /// sends tools, which the model takes here only without thinking; else the one-click switch keeps a step that
+    /// moves from the model's mode without thinking (`deepseek-chat`) as it was.
+    TurnThinkingOff { tools: bool },
+    /// The model takes no JSON schema as `response_format`: on this computer the request asks for `json_object` and
+    /// the schema goes into the prompt (the runtime still checks the answer against the schema). A saved step cannot
+    /// be changed for it, so the switch and the online check only say it.
+    JsonSchemaAsJsonObject,
+    /// Only said, by the one-click switch: a backup moved from the model's mode without thinking now thinks, and a
+    /// backup has no settings of its own to turn it off.
+    BackupThinks,
 }
 
 impl Fix {
     /// Whether applying it changes a setting (the last two are only said).
     pub fn changes_a_setting(&self) -> bool {
-        !matches!(self, Self::EndsWithAssistant | Self::ThinkingCountsInMaxTokens { .. })
+        !matches!(
+            self,
+            Self::EndsWithAssistant
+                | Self::ThinkingCountsInMaxTokens { .. }
+                | Self::JsonSchemaAsJsonObject
+                | Self::BackupThinks
+        )
     }
 }
 
@@ -122,6 +147,12 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
     let mut sends_tools = settings.sends_tools;
     if settings.forced_tool && rule.refuses_forced_tool {
         fixes.push(Fix::NoForcedTool);
+    }
+    if settings.json_schema && rule.refuses_json_schema {
+        fixes.push(Fix::JsonSchemaAsJsonObject);
+    }
+    if sends_tools && rule.tools_need_thinking_off && !thinking_is_off(settings) {
+        fixes.push(Fix::TurnThinkingOff { tools: true });
     }
     if rule.reasoning_efforts.is_empty() {
         return fixes;
@@ -188,6 +219,16 @@ pub fn decide(rule: &ModelRule, settings: &Settings) -> Vec<Fix> {
     fixes
 }
 
+/// The settings already ask for no thinking: `thinking: {type: disabled}` or `reasoning_effort: none`.
+fn thinking_is_off(settings: &Settings) -> bool {
+    settings.thinking_off || settings.reasoning_effort.as_deref().map(str::trim) == Some("none")
+}
+
+/// The `thinking` value that turns thinking off.
+pub fn thinking_disabled() -> Json {
+    json!({"type": "disabled"})
+}
+
 fn text_of(value: Option<&Json>) -> Option<String> {
     value.and_then(Json::as_str).map(str::to_owned)
 }
@@ -205,6 +246,7 @@ pub fn request_settings(request: &ChatRequest) -> Settings {
         effort: request.effort.clone(),
         sends_tools: !request.tools.is_empty(),
         ends_with_assistant: request.messages.last().is_some_and(|message| message.role == Role::Assistant),
+        json_schema: matches!(request.response_format, Some(ResponseFormat::JsonSchema { .. })),
     }
 }
 
@@ -220,6 +262,10 @@ pub fn is_thinking_off(value: &Json) -> bool {
 
 /// `request` as `provider` takes it on its model (see the module documentation).
 pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
+    // `thinking` is no OpenAI or Azure OpenAI field (it comes from a DeepSeek step's settings, sent on to a backup).
+    if provider == "openai" || provider == "azure-openai" {
+        request.extra.remove("thinking");
+    }
     let Some(rule) = model_lifecycle::rule_for(provider, &request.model) else { return request };
     for fix in decide(rule, &request_settings(&request)) {
         match fix {
@@ -235,7 +281,8 @@ pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
             }
             Fix::NoForcedTool => request.tool_choice = Some(ToolChoice::Auto),
             // The vendor answers it: nothing here may rewrite what the person asked the model.
-            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
+            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } | Fix::BackupThinks => {}
+            Fix::JsonSchemaAsJsonObject => as_json_object(&mut request),
             Fix::SetEffort { key: EffortKey::ReasoningEffort, to, .. } => {
                 request.extra.insert("reasoning_effort".into(), json!(to));
             }
@@ -244,9 +291,80 @@ pub fn fit_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
                 request.extra.remove("reasoning_effort");
             }
             Fix::RemoveEffort { key: EffortKey::Effort, .. } => request.effort = None,
+            Fix::TurnThinkingOff { .. } => {
+                request.extra.insert("thinking".into(), thinking_disabled());
+                request.extra.remove("reasoning_effort");
+                request.effort = None;
+            }
         }
     }
     request
+}
+
+/// `request` asking for `json_object` instead of its JSON schema, with the schema in its last user message (the note of
+/// the brief check's trial run, `brief_check.yaml` `run_model_json_note`).
+fn as_json_object(request: &mut ChatRequest) {
+    let Some(ResponseFormat::JsonSchema { schema, .. }) = request.response_format.take() else { return };
+    request.response_format = Some(ResponseFormat::JsonObject);
+    let note = crate::agent_builder::brief_check::run::json_note(&schema);
+    let last_user_text = request.messages.last_mut().filter(|message| message.role == Role::User).and_then(|message| {
+        message.content.iter_mut().rev().find_map(|part| match part {
+            ContentPart::Text { text } => Some(text),
+            _ => None,
+        })
+    });
+    match last_user_text {
+        Some(text) => *text = format!("{}\n\n{note}", text.trim_end()),
+        None => request.messages.push(Message::user(note)),
+    }
+}
+
+/// The completion parameter that turns thinking off for the app's own requests on `provider/model`, when its rule
+/// says they ask without it (see [`AppRequestModel`]). For the app's own workflow documents (the judges).
+pub fn app_thinking_off(provider: &str, model: &str) -> Option<(&'static str, Json)> {
+    model_lifecycle::rule_for(provider, model)
+        .filter(|rule| rule.app_requests_without_thinking)
+        .map(|_| ("thinking", thinking_disabled()))
+}
+
+/// `request` of the app itself (not a step of an agent) as `provider` takes it: thinking off where the rule says the
+/// app's requests ask without it, unless the request sets thinking or a reasoning level itself.
+pub fn fit_app_request(provider: &str, mut request: ChatRequest) -> ChatRequest {
+    let sets_its_own = request.extra.contains_key("thinking")
+        || request.extra.contains_key("reasoning_effort")
+        || request.effort.is_some();
+    if let (false, Some((key, value))) = (sets_its_own, app_thinking_off(provider, &request.model)) {
+        request.extra.insert(key.into(), value);
+    }
+    request
+}
+
+/// The model of the app's own requests (the builder, its checks, skills, heal): each request is fitted with
+/// [`fit_app_request`] before the provider's rules ([`RuleFittedModel`]) apply.
+#[derive(Debug)]
+pub(crate) struct AppRequestModel {
+    provider: String,
+    inner: Arc<dyn ChatModel>,
+}
+
+impl AppRequestModel {
+    pub(crate) fn around(provider: &str, inner: Arc<dyn ChatModel>) -> Arc<dyn ChatModel> {
+        Arc::new(Self { provider: provider.to_owned(), inner })
+    }
+}
+
+impl ChatModel for AppRequestModel {
+    fn chat(&self, request: ChatRequest) -> BoxFuture<'_, Result<ChatStream, LlmError>> {
+        self.inner.chat(fit_app_request(&self.provider, request))
+    }
+
+    fn default_max_tokens(&self) -> Option<u32> {
+        self.inner.default_max_tokens()
+    }
+
+    fn param_dialect(&self) -> Option<graphrt_llm::params::ParamDialect> {
+        self.inner.param_dialect()
+    }
 }
 
 /// A provider's model whose requests are fitted to [`crate::model_lifecycle`]'s rules before they are sent.
@@ -308,6 +426,57 @@ pub(crate) fn fake_openai_refusal(body: &Json) -> Option<String> {
         return Some(format!("Unsupported parameter: 'temperature' is not supported with reasoning on {model}."));
     }
     None
+}
+
+/// The names DeepSeek retired on 24 July 2026 (api-docs.deepseek.com/updates), written apart from the list.
+#[cfg(test)]
+pub(crate) const FAKE_DEEPSEEK_RETIRED: [&str; 2] = ["deepseek-chat", "deepseek-reasoner"];
+
+/// What DeepSeek answers to a Chat Completions body, written from its pages, not from `modelRules`: `(status, body)`
+/// of the refusal, `None` when it takes the body.
+///
+/// - A retired or unknown name: no page shows the answer. The error codes page has 400 (invalid format) and 422
+///   (invalid parameters); the body here is the one DeepSeek's API is reported to give, `400 Model Not Exist`.
+/// - Thinking (on unless `thinking: {type: disabled}` or `reasoning_effort: none`, guides/thinking_mode): a forced
+///   tool (`tool_choice` `required` or a function) is a 400, and with `tools` every earlier assistant turn must carry
+///   its `reasoning_content`, else a 400.
+#[cfg(test)]
+pub(crate) fn fake_deepseek_refusal(body: &Json) -> Option<(u16, Json)> {
+    let model = body["model"].as_str().unwrap_or_default();
+    let refused = |status: u16, message: &str| {
+        Some((
+            status,
+            json!({"error": {"message": message, "type": "invalid_request_error", "param": null, "code": "invalid_request_error"}}),
+        ))
+    };
+    if !["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"].contains(&model) {
+        return refused(400, "Model Not Exist");
+    }
+    // create-chat-completion: response_format type must be one of text or json_object.
+    if body["response_format"]["type"].as_str().is_some_and(|kind| !["text", "json_object"].contains(&kind)) {
+        return refused(400, "This response_format type is unavailable now");
+    }
+    if !fake_deepseek_thinks(body) {
+        return None;
+    }
+    if body["tool_choice"] == "required" || body["tool_choice"]["type"] == "function" {
+        return refused(400, "tool_choice required or a named function is not supported in thinking mode");
+    }
+    let tools = body["tools"].as_array().is_some_and(|tools| !tools.is_empty());
+    let messages = body["messages"].as_array().cloned().unwrap_or_default();
+    let missing = messages
+        .iter()
+        .any(|message| message["role"] == "assistant" && message.get("reasoning_content").is_none_or(Json::is_null));
+    if tools && missing {
+        return refused(400, "The reasoning_content in the thinking mode must be passed back to the API.");
+    }
+    None
+}
+
+/// Whether DeepSeek thinks on this body (thinking is on by default, guides/thinking_mode).
+#[cfg(test)]
+pub(crate) fn fake_deepseek_thinks(body: &Json) -> bool {
+    body["thinking"]["type"] != "disabled" && body["reasoning_effort"] != "none"
 }
 
 /// What Anthropic refuses in a Messages body (API version 2023-06-01), written from its pages, not from

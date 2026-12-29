@@ -253,6 +253,7 @@ impl ProblemTexts {
             "openai" => "OpenAI",
             "anthropic" => "Anthropic",
             "gemini" => "Google",
+            "deepseek" => "DeepSeek",
             other => other,
         };
         self.pick(

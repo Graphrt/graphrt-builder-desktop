@@ -5,6 +5,7 @@ mod approvals;
 mod cheaper_model_trial;
 mod chosen_file_inputs;
 mod closing_models;
+mod deepseek;
 mod editable_drafts;
 mod event_storage;
 mod heal;

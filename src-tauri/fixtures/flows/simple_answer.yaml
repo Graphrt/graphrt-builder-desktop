@@ -1,4 +1,6 @@
 # Answers one question with a single model call.
+# The model step sets no `max_tokens`: a small cap copied from this example is spent by the thinking of newer models
+# (deepseek-flash, claude-haiku-5-5) and the answer comes back empty.
 version: "1"
 name: simple-answer
 description: Answers a question in a few sentences.
@@ -15,7 +17,7 @@ graph:
       model:
         provider: openai
         name: gpt-4o-mini
-        completion_params: { temperature: 0.2, max_tokens: 400 }
+        completion_params: { temperature: 0.2 }
       prompt_template:
         - { role: system, text: "You answer clearly in at most three sentences." }
         - { role: user, text: "{{#start.question#}}" }

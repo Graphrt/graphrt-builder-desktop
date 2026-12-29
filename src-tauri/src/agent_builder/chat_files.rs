@@ -171,6 +171,11 @@ pub fn model_sees_pictures(choice: &ModelChoice) -> bool {
             let families = SEEING.iter().chain(AZURE_ONLY.iter().filter(|_| azure));
             families.into_iter().any(|prefix| name.starts_with(prefix) || name.contains(&format!("/{prefix}")))
         }
+        // DeepSeek's pricing page lists Vision for deepseek-flash (its old names are served by it), not for
+        // deepseek-v4-pro (read 2026-12-29).
+        ModelProvider::Deepseek => {
+            ["deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"].contains(&name.as_str())
+        }
         _ => false,
     }
 }

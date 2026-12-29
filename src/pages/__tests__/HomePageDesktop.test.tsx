@@ -168,7 +168,7 @@ function answerBackend({ agents, runs, waitingChats, triggers, usageSummary, plu
     list_problems: () => [],
     list_agent_plugin_requirements: (commandArguments) => pluginRequirements[commandArguments.agentId as string] ?? [],
     list_provider_statuses: () => [{ provider: 'deepseek', configured: isModelConnected, baseUrl: null }],
-    get_default_model: () => ({ provider: 'deepseek', name: 'deepseek-chat' }),
+    get_default_model: () => ({ provider: 'deepseek', name: 'deepseek-flash' }),
     get_usage_summary: (commandArguments) => {
       usageRequests.push(commandArguments)
       return usageSummary

@@ -91,6 +91,7 @@ impl DraftModelSource for DefaultDraftModel {
         let model = registry
             .get(choice.provider.registry_name())
             .map_err(|error| AppError::Model(format!("the default model is not available: {error}")))?;
+        let model = crate::model_rules::AppRequestModel::around(choice.provider.registry_name(), model);
         Ok(Arc::new(graphrt_llm::text_model::ChatTextModel::new(model, choice.name)))
     }
 }

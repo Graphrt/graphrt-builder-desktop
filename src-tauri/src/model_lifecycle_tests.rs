@@ -11,7 +11,7 @@ fn the_shared_file_parses_and_every_entry_has_a_replacement_on_its_own_provider(
     let data = parse(DATA).expect("src/lib/modelLifecycle.json parses");
     assert!(NaiveDate::parse_from_str(&data.read_on, "%Y-%m-%d").is_ok());
     for entry in &data.closing {
-        assert!(["openai", "anthropic", "gemini"].contains(&entry.provider.as_str()), "{}", entry.provider);
+        assert!(["openai", "anthropic", "gemini", "deepseek"].contains(&entry.provider.as_str()), "{}", entry.provider);
         let replacement = entry.replacement.as_deref().or_else(|| recommended(&entry.provider));
         let replacement = replacement.unwrap_or_else(|| panic!("{:?} has no replacement", entry.names));
         assert!(
@@ -19,10 +19,31 @@ fn the_shared_file_parses_and_every_entry_has_a_replacement_on_its_own_provider(
             "{replacement} replaces {:?} but is on the list itself",
             entry.names
         );
+        // The app has no DeepSeek price: the note says the price is not known.
         assert!(
-            crate::engine::prices::has_list_price(&entry.provider, replacement),
+            entry.provider == "deepseek" || crate::engine::prices::has_list_price(&entry.provider, replacement),
             "the note shows the price of {replacement}"
         );
+    }
+}
+
+#[test]
+fn deepseek_retired_its_old_names_on_24_july_2026_and_recommends_deepseek_flash() {
+    assert_eq!(recommended("deepseek"), Some("deepseek-flash"));
+    for model in ["deepseek-chat", "deepseek-reasoner"] {
+        let before = closing("deepseek", model, day("2026-07-23")).expect("listed");
+        assert!(!before.closed, "{model}");
+        let after = closing("deepseek", model, day("2026-07-24")).expect("listed");
+        assert!(after.closed, "{model}");
+        assert_eq!((after.replacement.as_str(), after.answered_by.as_deref()), ("deepseek-flash", None));
+    }
+    // deepseek-chat was the Flash model without thinking, deepseek-reasoner the Flash model thinking.
+    assert!(closing("deepseek", "deepseek-chat", day("2026-12-29")).unwrap().thinking_off);
+    assert!(!closing("deepseek", "deepseek-reasoner", day("2026-12-29")).unwrap().thinking_off);
+    for model in ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash"] {
+        assert!(closing("deepseek", model, day("2027-02-26")).is_none(), "{model}");
+        let rule = rule_for("deepseek", model).expect("a rule");
+        assert!(rule.thinks_by_default && rule.tools_need_thinking_off && rule.app_requests_without_thinking);
     }
 }
 

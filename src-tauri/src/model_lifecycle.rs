@@ -8,6 +8,8 @@
 //!   (none written: the provider's recommended model). Only the vendors' own APIs: Azure OpenAI and Amazon
 //!   Bedrock keep their own dates, and Graphrt Credit's router picks its models itself, so neither is listed.
 //!   `answeredBy`: the vendor still answers the old name, with this model and at its price (Gemini).
+//!   `thinkingOff`: the old name was the replacement's mode without thinking (DeepSeek's `deepseek-chat`), so the
+//!   switch turns thinking off to keep the step as it was.
 //! - `modelRules`: what a model refuses in a request (sampling settings, thinking settings, a forced tool, a
 //!   prefill, a reasoning effort, tools with reasoning), each with the vendor page it was read from. They are
 //!   applied by [`crate::model_rules`].
@@ -60,6 +62,14 @@ pub struct ModelRule {
     pub tools_need_no_reasoning: bool,
     /// `temperature` and `top_p` are refused unless the effort is `none`.
     pub sampling_only_without_reasoning: bool,
+    /// A request with tools goes with thinking off (`thinking: {type: disabled}`): in thinking mode the vendor wants
+    /// the thinking of every earlier turn sent back, which graphrt does not do, and refuses a forced tool.
+    pub tools_need_thinking_off: bool,
+    /// The app's own requests (the builder, the checks, the judges) ask without thinking: they were written for a
+    /// model that did not think, and the thinking would count in their small output limits.
+    pub app_requests_without_thinking: bool,
+    /// `response_format` takes no JSON schema, only `json_object`: the schema goes into the prompt.
+    pub refuses_json_schema: bool,
     /// The vendor pages the rule was read from.
     sources: Vec<String>,
 }
@@ -72,6 +82,8 @@ struct Entry {
     closes: NaiveDate,
     replacement: Option<String>,
     answered_by: Option<String>,
+    #[serde(default)]
+    thinking_off: bool,
 }
 
 fn parse(text: &str) -> Result<Data, serde_json::Error> {
@@ -151,6 +163,9 @@ pub struct Closing {
     pub answered_by: Option<String>,
     /// The day given is the closing day or later.
     pub closed: bool,
+    /// The old name was the replacement's mode without thinking: the switch turns thinking off.
+    #[serde(skip)]
+    pub thinking_off: bool,
 }
 
 fn same_name(listed: &str, name: &str) -> bool {
@@ -178,6 +193,7 @@ pub fn closing(provider: &str, model: &str, today: NaiveDate) -> Option<Closing>
         replacement: replacement.to_owned(),
         answered_by: entry.answered_by.clone(),
         closed: today >= entry.closes,
+        thinking_off: entry.thinking_off,
     })
 }
 

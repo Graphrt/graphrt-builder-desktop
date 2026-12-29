@@ -46,7 +46,7 @@ function renderSidebar() {
   )
 }
 
-const deepSeek: ModelChoice = { provider: 'deepseek', name: 'deepseek-chat' }
+const deepSeek: ModelChoice = { provider: 'deepseek', name: 'deepseek-flash' }
 
 describe('Sidebar runner card in the desktop app', () => {
   it('names the default model provider and counts agents with a schedule on', async () => {

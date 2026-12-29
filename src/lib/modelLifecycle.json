@@ -3,13 +3,14 @@
   "sources": {
     "openai": "https://developers.openai.com/api/docs/deprecations",
     "anthropic": "https://docs.anthropic.com/en/docs/about-claude/model-deprecations",
-    "gemini": "https://ai.google.dev/gemini-api/docs/deprecations"
+    "gemini": "https://ai.google.dev/gemini-api/docs/deprecations",
+    "deepseek": "https://api-docs.deepseek.com/updates"
   },
   "recommended": {
     "openai": "gpt-5.4-mini",
     "anthropic": "claude-haiku-5-5",
     "gemini": "gemini-3.8-flash",
-    "deepseek": "deepseek-chat"
+    "deepseek": "deepseek-flash"
   },
   "modelRules": [
     {
@@ -142,6 +143,23 @@
       ]
     },
     {
+      "provider": "deepseek",
+      "names": ["deepseek-flash", "deepseek-v4-pro", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"],
+      "thinksByDefault": true,
+      "refusesJsonSchema": true,
+      "toolsNeedThinkingOff": true,
+      "appRequestsWithoutThinking": true,
+      "sources": [
+        "https://api-docs.deepseek.com/quick_start/pricing: deepseek-flash and deepseek-v4-pro support both non-thinking and thinking (default) modes. The legacy names deepseek-v4-flash and deepseek-v4-flash-vision-exp are still accepted and served by the Flash model",
+        "https://api-docs.deepseek.com/api/create-chat-completion: response_format type must be one of text or json_object, so a JSON schema goes as json_object with the schema in the prompt",
+        "https://api-docs.deepseek.com/guides/thinking_mode: thinking mode is enabled by default, with the default effort being high. In thinking mode temperature, presence_penalty and frequency_penalty have no effect and no error",
+        "https://api-docs.deepseek.com/guides/thinking_mode: for requests carrying the tools parameter, the reasoning_content must be fully passed back in all subsequent requests, else the API returns a 400 error. graphrt v2.1.1 (d2592a7) does not send reasoning_content back, so a request with tools goes with thinking off",
+        "https://api-docs.deepseek.com/guides/thinking_mode: tool_choice required or a named function are not supported in thinking mode, the API returns a 400 error",
+        "https://api-docs.deepseek.com/guides/tool_calls: thinking is turned off with thinking {\"type\": \"disabled\"}",
+        "https://api-docs.deepseek.com/api/create-chat-completion: max_tokens defaults to 8K in non-thinking mode and 64K in thinking mode. The app's own requests were written for deepseek-chat, which did not think, so they ask without thinking"
+      ]
+    },
+    {
       "provider": "anthropic",
       "names": ["claude-opus-4-6", "claude-sonnet-4-6"],
       "refusesPrefill": true,
@@ -188,6 +206,8 @@
     { "provider": "anthropic", "names": ["claude-3-opus-latest", "claude-3-opus-20240229"], "closes": "2026-01-05", "replacement": "claude-opus-4-8" },
     { "provider": "anthropic", "names": ["claude-3-5-sonnet-latest", "claude-3-5-sonnet-20240620", "claude-3-5-sonnet-20241022"], "closes": "2025-10-28", "replacement": "claude-sonnet-5-5" },
     { "provider": "anthropic", "names": ["claude-3-sonnet-20240229"], "closes": "2025-07-21", "replacement": "claude-sonnet-5-5" },
+    { "provider": "deepseek", "names": ["deepseek-chat"], "closes": "2026-07-24", "replacement": "deepseek-flash", "thinkingOff": true },
+    { "provider": "deepseek", "names": ["deepseek-reasoner"], "closes": "2026-07-24", "replacement": "deepseek-flash" },
     { "provider": "gemini", "names": ["gemini-4-argon"], "closes": "2026-12-15", "replacement": "gemini-4-carbon", "answeredBy": "gemini-4-carbon" },
     { "provider": "gemini", "names": ["gemini-2.5-flash"], "closes": "2026-12-01", "replacement": "gemini-3.5-flash-lite", "answeredBy": "gemini-3.5-flash-lite" },
     { "provider": "gemini", "names": ["gemini-2.5-pro"], "closes": "2026-12-01", "replacement": "gemini-3.8-flash", "answeredBy": "gemini-3.8-flash" },

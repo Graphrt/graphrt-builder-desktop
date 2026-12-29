@@ -8,7 +8,7 @@
 //! - the one-click switch off a closing model ([`fit_node`] for each step it moved; the dialog lists the changes).
 //!
 //! A refused temperature is left out, an extractor on a model that refuses a forced tool reads the answer from text
-//! (`reasoning_mode: prompt`), a tool step on a model that needs it asks for `reasoning_effort: none`. The models of
+//! (`reasoning_mode: prompt`), a tool step on a model that needs it asks for `reasoning_effort: none` or thinking off. The models of
 //! a step's memory and of its summaries are fitted the same way. A setting whose value is a template (`{{...}}`) is
 //! filled in per run and left alone. A backup model gets the step's settings: it is reported, not changed.
 
@@ -103,7 +103,18 @@ fn settings_of(place: ModelPlace, kind: &str, config: &Map<String, Json>, params
         effort: text(params.get("effort")),
         sends_tools: own && sends_tools(kind, config, extractor_forces),
         ends_with_assistant: own && ends_with_assistant(kind, config),
+        json_schema: own && asks_for_schema(kind, config),
     }
+}
+
+/// An `llm` step with a `structured_output` schema: graphrt asks its model with a JSON schema as `response_format`.
+fn asks_for_schema(kind: &str, config: &Map<String, Json>) -> bool {
+    let off = |value: Option<&Json>| value.and_then(Json::as_bool) == Some(false);
+    let Some(output) = config.get("structured_output") else { return false };
+    kind == "llm"
+        && !off(config.get("structured_output_enabled"))
+        && !off(output.get("enabled"))
+        && output.get("schema").is_some_and(Json::is_object)
 }
 
 /// `fixes` without those that would change a setting given as a template: it is filled in per run, and the
@@ -143,7 +154,15 @@ fn apply(model: &mut Map<String, Json>, fixes: &[Fix]) -> bool {
             Fix::RemoveEffort { key, .. } => {
                 params.remove(key.as_str());
             }
-            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
+            Fix::TurnThinkingOff { .. } => {
+                params.insert("thinking".into(), model_rules::thinking_disabled());
+                params.remove("reasoning_effort");
+                params.remove("effort");
+            }
+            Fix::EndsWithAssistant
+            | Fix::ThinkingCountsInMaxTokens { .. }
+            | Fix::JsonSchemaAsJsonObject
+            | Fix::BackupThinks => {}
         }
     }
     if !params.is_empty() {
@@ -171,7 +190,17 @@ fn after(mut settings: Settings, fixes: &[Fix], kind: &str, config: &Map<String,
             Fix::SetEffort { key: EffortKey::Effort, to, .. } => settings.effort = Some(to.clone()),
             Fix::RemoveEffort { key: EffortKey::ReasoningEffort, .. } => settings.reasoning_effort = None,
             Fix::RemoveEffort { key: EffortKey::Effort, .. } => settings.effort = None,
-            Fix::EndsWithAssistant | Fix::ThinkingCountsInMaxTokens { .. } => {}
+            Fix::TurnThinkingOff { .. } => {
+                settings.thinking_off = true;
+                settings.thinking_budget = false;
+                settings.reasoning_effort = None;
+                settings.effort = None;
+            }
+            // A saved step keeps its schema: the backups get it too.
+            Fix::EndsWithAssistant
+            | Fix::ThinkingCountsInMaxTokens { .. }
+            | Fix::JsonSchemaAsJsonObject
+            | Fix::BackupThinks => {}
         }
     }
     settings
@@ -200,8 +229,14 @@ fn fit_step_model(node: &mut NodeDoc, places: &[ModelPlace], changes: &mut Vec<F
     let Some((provider, name)) = named(model) else { return };
     let params = params_of(model);
     let settings = settings_of(ModelPlace::Step, &kind, &config, &params);
-    let fixes =
+    let mut fixes =
         if places.contains(&ModelPlace::Step) { fixes_for(&provider, &name, &settings, &params) } else { Vec::new() };
+    // A step moved by hand from DeepSeek (thinking off from the switch) to OpenAI keeps `thinking`, which neither
+    // OpenAI nor Azure OpenAI knows: this computer leaves it out of each request, the online copy leaves it out here.
+    let foreign_thinking = (provider == "openai" || provider == "azure-openai") && params.contains_key("thinking");
+    if places.contains(&ModelPlace::Step) && foreign_thinking && !fixes.contains(&Fix::RemoveThinkingOff) {
+        fixes.push(Fix::RemoveThinkingOff);
+    }
     let reads_text = apply(model, &fixes);
     let backups: Vec<(String, String)> = model
         .get("fallbacks")
@@ -226,6 +261,39 @@ fn fit_step_model(node: &mut NodeDoc, places: &[ModelPlace], changes: &mut Vec<F
             changes.push(change(ModelPlace::Backup, &backup_provider, &backup_name, fix));
         }
     }
+    if places.contains(&ModelPlace::Backup) {
+        for found in backups_refusing_thinking(node) {
+            if !changes.contains(&found) {
+                changes.push(found);
+            }
+        }
+    }
+}
+
+/// The OpenAI and Azure OpenAI backups of a step whose settings carry `thinking` (a DeepSeek step with thinking off):
+/// graphrt sends the setting on to a backup of the same API, and neither knows it. This computer leaves it out for
+/// OpenAI (`model_rules::fit_request`); Azure OpenAI and an online copy send it.
+pub(crate) fn backups_refusing_thinking(node: &NodeDoc) -> Vec<FitChange> {
+    let Some(Json::Object(model)) = node.config.get("model") else { return Vec::new() };
+    if text(model.get("provider")).as_deref() != Some("deepseek") || !params_of(model).contains_key("thinking") {
+        return Vec::new();
+    }
+    model
+        .get("fallbacks")
+        .and_then(Json::as_array)
+        .map(|list| list.iter().filter_map(Json::as_object).filter_map(named).collect::<Vec<_>>())
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(provider, _)| provider == "openai" || provider == "azure-openai")
+        .map(|(provider, name)| FitChange {
+            step_id: node.id.clone(),
+            step_title: node.title.clone(),
+            place: ModelPlace::Backup,
+            provider,
+            model: name,
+            fix: Fix::RemoveThinkingOff,
+        })
+        .collect()
 }
 
 /// The models of a step's memory and summaries, at the paths graphrt reads them from.

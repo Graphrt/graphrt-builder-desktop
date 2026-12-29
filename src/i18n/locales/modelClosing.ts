@@ -7,7 +7,7 @@ import { defineMessages } from '../types'
  */
 export const modelClosing = defineMessages(
   {
-    vendors: { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google' } as Record<string, string>,
+    vendors: { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google', deepseek: 'DeepSeek' } as Record<string, string>,
     defaultClosesTitle: (vendor: string, model: string, date: string) => `${vendor} shuts down ${model} on ${date}`,
     defaultClosedTitle: (vendor: string, model: string, date: string) => `${vendor} shut down ${model} on ${date}`,
     defaultAnsweredTitle: (vendor: string, model: string, other: string, date: string) => `Since ${date}, ${vendor} answers ${model} with ${other}`,
@@ -63,7 +63,7 @@ export const modelClosing = defineMessages(
     helperUses: (models: string) => `uses ${models}, which its vendor is shutting down or already shut down. Open it and switch its steps there.`,
     helperOnline: 'This agent is online and carries its helpers. After a helper is switched and released, update this agent’s online copy too.',
     onlineVersionUses: (version: number, models: string) => `The online copy still runs version ${version}, which uses ${models}.`,
-    changesTitle: 'Settings the new models do not take',
+    changesTitle: 'What else changes in the steps',
     changeSampling: (step: string, model: string, setting: string) => `${step}: ${model} does not take the ${setting} setting, so it is left out.`,
     changeThinking: (step: string, model: string) => `${step}: ${model} does not take a fixed thinking budget, so it is left out.`,
     changeThinkingOff: (step: string, model: string) => `${step}: ${model} does not let thinking be turned off, so that setting is left out.`,
@@ -73,6 +73,15 @@ export const modelClosing = defineMessages(
       `${step}: ${model} takes a temperature only without extra reasoning, so reasoning is set to none and the temperature stays.`,
     changeEffort: (step: string, model: string, from: string, to: string) => `${step}: ${model} does not know the reasoning level ${from}, so it is set to ${to}.`,
     changeEffortRemoved: (step: string, model: string, from: string) => `${step}: ${model} does not know the reasoning level ${from}, so it is left out.`,
+    changeThinkingOffTools: (step: string, model: string) => `${step}: ${model} uses tools here only without thinking, so thinking is turned off.`,
+    changeThinkingOffKept: (step: string, model: string) =>
+      `${step}: ${model} thinks before it answers by default. The old model did not, so thinking is turned off and the step works as before.`,
+    changeJsonSchema: (step: string, model: string) =>
+      `${step}: ${model} takes no JSON schema for a structured answer. On this computer the app asks it for JSON with the schema in the prompt. An online copy sends the schema, so there this step fails.`,
+    changeJsonSchemaWeb: (step: string, model: string) =>
+      `${step}: ${model} takes no JSON schema for a structured answer. In the editor the app asks it for JSON with the schema in the prompt. The published agent sends the schema, so there this step fails.`,
+    backupThinks: (step: string, model: string) =>
+      `${step}: the backup ${model} thinks before it answers. The old backup did not, and a backup has no settings of its own, so when it steps in its thinking counts in the step’s output limit.`,
     backupChange: (step: string, model: string) =>
       `${step}: the backup ${model} does not take all of this step’s settings. On this computer the app adjusts them when it steps in. An online copy sends them as they are, so there the backup may refuse the call.`,
     backupChangeWeb: (step: string, model: string) =>
@@ -100,7 +109,7 @@ export const modelClosing = defineMessages(
     errorNextStepHelper: (helper: string, replacement: string) => `Open the agent ${helper} and switch its steps to ${replacement} with one click, then run it again.`,
   },
   {
-    vendors: { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google' },
+    vendors: { openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Google', deepseek: 'DeepSeek' },
     defaultClosesTitle: (vendor, model, date) => `${vendor} menutup ${model} pada ${date}`,
     defaultClosedTitle: (vendor, model, date) => `${vendor} sudah menutup ${model} pada ${date}`,
     defaultAnsweredTitle: (vendor, model, other, date) => `Sejak ${date}, ${vendor} menjawab ${model} dengan ${other}`,
@@ -153,7 +162,7 @@ export const modelClosing = defineMessages(
     helperUses: (models) => `memakai ${models}, yang akan atau sudah ditutup vendornya. Buka agent itu dan ganti langkahnya di sana.`,
     helperOnline: 'Agent ini berjalan online dan membawa agent pembantunya. Setelah agent pembantu diganti dan dirilis, perbarui juga salinan online agent ini.',
     onlineVersionUses: (version, models) => `Salinan online masih menjalankan versi ${version}, yang memakai ${models}.`,
-    changesTitle: 'Pengaturan yang tidak diterima model baru',
+    changesTitle: 'Yang ikut berubah di langkahnya',
     changeSampling: (step, model, setting) => `Di langkah ${step}, ${model} tidak menerima pengaturan ${setting}, jadi pengaturan itu dihapus.`,
     changeThinking: (step, model) => `Di langkah ${step}, ${model} tidak menerima batas berpikir yang tetap, jadi batas itu dihapus.`,
     changeThinkingOff: (step, model) => `Di langkah ${step}, ${model} tidak bisa diatur untuk tidak berpikir, jadi pengaturan itu dihapus.`,
@@ -163,6 +172,15 @@ export const modelClosing = defineMessages(
       `Di langkah ${step}, ${model} hanya menerima temperature tanpa penalaran tambahan, jadi penalaran diatur ke none dan temperature tetap dipakai.`,
     changeEffort: (step, model, from, to) => `Di langkah ${step}, ${model} tidak mengenal tingkat penalaran ${from}, jadi diganti ${to}.`,
     changeEffortRemoved: (step, model, from) => `Di langkah ${step}, ${model} tidak mengenal tingkat penalaran ${from}, jadi pengaturan itu dihapus.`,
+    changeThinkingOffTools: (step, model) => `Di langkah ${step}, ${model} hanya memakai tool di sini tanpa berpikir dulu, jadi mode berpikir dimatikan.`,
+    changeThinkingOffKept: (step, model) =>
+      `Di langkah ${step}, ${model} secara bawaan berpikir dulu sebelum menjawab. Model lama tidak, jadi mode berpikir dimatikan dan langkahnya bekerja seperti sebelumnya.`,
+    changeJsonSchema: (step, model) =>
+      `Di langkah ${step}, ${model} tidak menerima skema JSON untuk jawaban terstruktur. Di komputer ini aplikasi memintanya menjawab JSON dengan skema di prompt. Salinan online mengirim skemanya, jadi di sana langkah ini gagal.`,
+    changeJsonSchemaWeb: (step, model) =>
+      `Di langkah ${step}, ${model} tidak menerima skema JSON untuk jawaban terstruktur. Di editor aplikasi memintanya menjawab JSON dengan skema di prompt. Agent yang dipublikasikan mengirim skemanya, jadi di sana langkah ini gagal.`,
+    backupThinks: (step, model) =>
+      `Di langkah ${step}, cadangan ${model} berpikir dulu sebelum menjawab. Cadangan lama tidak, dan cadangan tidak punya pengaturan sendiri, jadi saat dipakai proses berpikirnya ikut dihitung dalam batas output langkah ini.`,
     backupChange: (step, model) =>
       `Di langkah ${step}, cadangan ${model} tidak menerima semua pengaturan langkah ini. Di komputer ini aplikasi menyesuaikannya saat cadangan dipakai. Salinan online mengirimnya apa adanya, jadi di sana cadangan bisa menolak permintaan itu.`,
     backupChangeWeb: (step, model) =>

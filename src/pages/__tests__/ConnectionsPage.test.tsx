@@ -213,7 +213,7 @@ describe('ConnectionsPage AI models and apps', () => {
     await sampleCredentialsBackend.setApiKey('deepseek', 'sk-deepseek')
     renderConnectionsPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Use DeepSeek by default' }))
-    await waitFor(() => expect(setDefaultModelSpy).toHaveBeenCalledWith({ provider: 'deepseek', name: 'deepseek-chat' }))
+    await waitFor(() => expect(setDefaultModelSpy).toHaveBeenCalledWith({ provider: 'deepseek', name: 'deepseek-flash' }))
     // DeepSeek is now the default, so its card no longer offers it; OpenAI does.
     expect(await screen.findByRole('button', { name: 'Use OpenAI by default' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Use DeepSeek by default' })).not.toBeInTheDocument()

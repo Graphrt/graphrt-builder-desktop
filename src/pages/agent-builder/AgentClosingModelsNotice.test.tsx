@@ -74,6 +74,67 @@ describe('the note of an agent on a closing model', () => {
     expect(indonesian).toHaveTextContent('Catatan baru tidak lagi masuk ke grafik memori (memori di helper). Langkahnya sendiri tetap berjalan.')
   })
 
+  it('names DeepSeek, an unknown price and thinking turned off, in English and Indonesian', async () => {
+    const deepseek: ClosingModel = {
+      provider: 'deepseek',
+      model: 'deepseek-chat',
+      closes: '2026-07-24',
+      replacement: 'deepseek-flash',
+      answeredBy: null,
+      closed: true,
+      price: null,
+      replacementPrice: null,
+      steps: [{ id: 'write', title: 'Write the answer', place: 'step' }],
+    }
+    const changes = [
+      { ...change({ fix: 'turnThinkingOff', tools: false }, 'step', 'deepseek-flash'), provider: 'deepseek' },
+      { ...change({ fix: 'turnThinkingOff', tools: true }, 'step', 'deepseek-flash'), provider: 'deepseek', stepId: 'ask', stepTitle: 'Ask the helper' },
+    ]
+    expect(describeSettingChanges(changes)).toEqual([
+      'Write the answer: deepseek-flash thinks before it answers by default. The old model did not, so thinking is turned off and the step works as before.',
+      'Ask the helper: deepseek-flash uses tools here only without thinking, so thinking is turned off.',
+    ])
+    const more = [
+      { ...change({ fix: 'jsonSchemaAsJsonObject' }, 'step', 'deepseek-flash'), provider: 'deepseek' },
+      { ...change({ fix: 'backupThinks' }, 'backup', 'deepseek-flash'), provider: 'deepseek', stepId: 'other', stepTitle: 'Other' },
+      { ...change({ fix: 'removeThinkingOff' }, 'backup', 'my-gpt'), provider: 'azure-openai', stepId: 'third', stepTitle: 'Third' },
+    ]
+    expect(describeSettingChanges(more)).toEqual([
+      'Write the answer: deepseek-flash takes no JSON schema for a structured answer. On this computer the app asks it for JSON with the schema in the prompt. An online copy sends the schema, so there this step fails.',
+      'Other: the backup deepseek-flash thinks before it answers. The old backup did not, and a backup has no settings of its own, so when it steps in its thinking counts in the step’s output limit.',
+      'Third: the backup my-gpt does not take all of this step’s settings. On this computer the app adjusts them when it steps in. An online copy sends them as they are, so there the backup may refuse the call.',
+    ])
+    setHostKindForTests('web')
+    expect(describeSettingChanges([more[0]])).toEqual([
+      'Write the answer: deepseek-flash takes no JSON schema for a structured answer. In the editor the app asks it for JSON with the schema in the prompt. The published agent sends the schema, so there this step fails.',
+    ])
+    setLocale('id')
+    expect(describeSettingChanges([more[0]])[0]).toContain('Agent yang dipublikasikan mengirim skemanya')
+    setLocale('en')
+    setHostKindForTests(null)
+    vi.spyOn(lifecycle, 'listClosingModels').mockResolvedValue(answer({ models: [deepseek], settingChanges: changes }))
+    const { unmount } = render(
+      <MemoryRouter>
+        <AgentClosingModelsNotice agent={readStoredAgent('maps-leads')} isOnline={false} />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText(/DeepSeek shut down deepseek-chat on 24 July 2026\./)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch to the suggested models' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Switch the models of this agent?' })
+    expect(within(dialog).getByText(/The new model can cost more per run/)).toBeInTheDocument()
+    expect(within(dialog).getByText('The app does not know the price of deepseek-flash')).toBeInTheDocument()
+    unmount()
+
+    setLocale('id')
+    expect(describeSettingChanges(changes)[0]).toBe(
+      'Di langkah Write the answer, deepseek-flash secara bawaan berpikir dulu sebelum menjawab. Model lama tidak, jadi mode berpikir dimatikan dan langkahnya bekerja seperti sebelumnya.',
+    )
+    renderNotice()
+    expect(await screen.findByText(/DeepSeek sudah menutup deepseek-chat pada 24 Juli 2026\./)).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Ganti ke model yang disarankan' }))
+    expect(await screen.findByText('Yang ikut berubah di langkahnya')).toBeInTheDocument()
+  })
+
   it('lists each setting change once, the step left on its model and the limit thinking counts in', async () => {
     const changes = [
       change({ fix: 'removeSampling', setting: 'temperature' }),
@@ -99,7 +160,7 @@ describe('the note of an agent on a closing model', () => {
     renderNotice()
     fireEvent.click(await screen.findByRole('button', { name: 'Switch to the suggested models' }))
     const dialog = await screen.findByRole('dialog', { name: 'Switch the models of this agent?' })
-    const list = within(dialog).getByText('Settings the new models do not take').parentElement!
+    const list = within(dialog).getByText('What else changes in the steps').parentElement!
     expect(within(list).getAllByRole('listitem')).toHaveLength(6)
   })
 

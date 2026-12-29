@@ -1516,7 +1516,7 @@ impl DeployService {
         whatsapp_cloud_available: bool,
     ) -> AppResult<CompatibilityReport> {
         let (online_copy, fallbacks_left_here, fitted) = self.online_agent_fitted(agent)?;
-        let settings_fitted_online = self.settings_fitted_online(&online_copy, fitted);
+        let (settings_fitted_online, steps_failing_online) = self.settings_fitted_online(&online_copy, fitted);
         let summary = crate::flow::summarize_flow(&online_copy.flow_yaml)?;
         let (helpers, helpers_problem) = self.helpers_or_problem(&online_copy)?;
         // Asked once: an unread answer is asked again later, and one check tells one answer.
@@ -1615,6 +1615,7 @@ impl DeployService {
             )?,
             fallbacks_left_here: fallbacks_left_here.iter().map(crate::model_fallbacks::Fallback::label).collect(),
             settings_fitted_online,
+            steps_failing_online,
             graphrt_credit_online,
         };
         Ok(compatibility::check_compatibility(&facts))
@@ -2166,9 +2167,17 @@ impl DeployService {
                 .filter(|item| item.level == CompatibilityLevel::Blocker)
                 .map(|item| item.title.as_str())
                 .collect();
+            // A step that fails online says what to do about it (also for an update, which shows no checklist).
+            let failing: Vec<&str> = report
+                .items
+                .iter()
+                .filter(|item| item.level == CompatibilityLevel::Blocker && item.id == "model:fails-online")
+                .map(|item| item.detail.as_str())
+                .collect();
             return Err(AppError::InvalidInput(match blockers.as_slice() {
                 [] => "Fix the items in the checklist before putting it online".to_owned(),
-                titles => format!("Fix these first, then put it online: {}.", titles.join(". ")),
+                titles if failing.is_empty() => format!("Fix these first, then put it online: {}.", titles.join(". ")),
+                titles => format!("Fix these first, then put it online: {}. {}", titles.join(". "), failing.join(" ")),
             }));
         }
         let mut features = options.features.checked()?;
@@ -3675,22 +3684,36 @@ impl DeployService {
     }
 
     /// What [`Self::online_agent_fitted`] changes or cannot fit, for the agent and the helpers its copy carries,
-    /// one line each.
-    fn settings_fitted_online(&self, agent: &Agent, own: Vec<crate::agent_graph::model_fit::FitChange>) -> Vec<String> {
-        let mut lines: Vec<String> =
-            own.iter().map(|change| compatibility::describe_fit_change(None, change)).collect();
+    /// one line each, and apart from them the steps that fail online whatever is fitted
+    /// ([`compatibility::fails_online`]).
+    fn settings_fitted_online(
+        &self,
+        agent: &Agent,
+        own: Vec<crate::agent_graph::model_fit::FitChange>,
+    ) -> (Vec<String>, Vec<String>) {
+        let mut found: Vec<(Option<String>, crate::agent_graph::model_fit::FitChange)> =
+            own.into_iter().map(|change| (None, change)).collect();
         let helpers = std::cell::RefCell::new(Vec::new());
         // The helpers' problems are told by their own item of the check.
         let _ = agent_file::bundled_helpers(&self.db, agent, &|helper| {
             let (online, _, changes) = self.online_agent_fitted(helper)?;
-            helpers
-                .borrow_mut()
-                .extend(changes.iter().map(|change| compatibility::describe_fit_change(Some(&helper.name), change)));
+            helpers.borrow_mut().extend(changes.into_iter().map(|change| (Some(helper.name.clone()), change)));
             Ok(online)
         });
-        lines.extend(helpers.into_inner());
+        found.extend(helpers.into_inner());
+        let (failing, fitted): (Vec<_>, Vec<_>) =
+            found.into_iter().partition(|(_, change)| compatibility::fails_online(change));
+        let mut lines: Vec<String> = fitted
+            .iter()
+            .map(|(helper, change)| compatibility::describe_fit_change(helper.as_deref(), change))
+            .collect();
         lines.dedup();
-        lines
+        let mut failing: Vec<String> = failing
+            .iter()
+            .map(|(helper, change)| compatibility::failing_online_sentence(helper.as_deref(), change))
+            .collect();
+        failing.dedup();
+        (lines, failing)
     }
 
     /// The agent as a `.grt` bundle: its workflow plus, when it uses knowledge, the knowledge
@@ -3799,7 +3822,13 @@ impl DeployService {
     /// `InvalidInput` asking for a bundle when the agent asks helpers and `path` is YAML (one
     /// workflow file cannot carry them).
     pub fn export_agent_file(&self, agent_id: &str, path: &Path) -> AppResult<PathBuf> {
-        let agent = self.online_agent(&self.db.released_agent(agent_id)?)?;
+        let released = self.db.released_agent(agent_id)?;
+        let (agent, _, changes) = self.online_agent_fitted(&released)?;
+        // A step that fails on every run of the file is refused here, as before putting it online.
+        let (_, failing) = self.settings_fitted_online(&agent, changes);
+        if !failing.is_empty() {
+            return Err(AppError::InvalidInput(failing.join(" ")));
+        }
         let extension =
             path.extension().and_then(|extension| extension.to_str()).unwrap_or_default().to_ascii_lowercase();
         let bytes = if extension == "yaml" || extension == "yml" {

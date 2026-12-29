@@ -3757,3 +3757,58 @@ fn the_check_names_the_settings_the_online_copy_fits() {
         ["Answer: the backup model claude-haiku-5-5 does not take temperature, so online it may refuse the call."]
     );
 }
+
+/// A step with a structured answer on DeepSeek: online DeepSeek refuses its JSON schema on every run (this computer
+/// fits the request, nothing fits the online copy). The checklist blocks it, a deploy (also an update, which shows no
+/// checklist) and the agent file for an own server are refused with what to do.
+#[tokio::test]
+async fn a_structured_step_on_deepseek_is_refused_online_and_in_the_file() {
+    const STRUCTURED: &str = "name: menu\ngraph:\n  nodes:\n    - id: start\n      type: start\n    - id: answer\n      type: llm\n      title: Pick the dish\n      model: { provider: deepseek, name: deepseek-flash }\n      prompt_template:\n        - { role: user, text: hello }\n      structured_output:\n        schema: { type: object, properties: { dish: { type: string } } }\n    - id: end\n      type: end\n  edges:\n    - { source: start, target: answer }\n    - { source: answer, target: end }\n";
+    let sentence =
+        "Pick the dish asks deepseek-flash for a structured answer, and online deepseek-flash refuses its JSON \
+                    schema. Pick another model for that step, or keep the agent on this computer.";
+    let harness = harness(STRUCTURED);
+    harness.credentials.set_api_key(ModelProvider::Deepseek, "sk-test").unwrap();
+    let report = harness.service.check_compatibility(&harness.agent, &[], false).unwrap();
+    assert!(!report.ready);
+    let item = report.items.iter().find(|item| item.id == "model:fails-online").expect("its own item");
+    assert_eq!(
+        (item.level, item.title.as_str(), item.detail.as_str()),
+        (CompatibilityLevel::Blocker, "A step can't run online on this model", sentence)
+    );
+    assert!(
+        !report.items.iter().any(|item| item.id == "model:settings" && item.detail.contains("JSON schema")),
+        "not also told as information: {:?}",
+        report.items
+    );
+    // The first time it goes online.
+    let refused = harness.service.deploy(&harness.agent.id, fly_options(), &[], &report).await.unwrap_err();
+    assert!(refused.to_string().contains(sentence), "{refused}");
+    // An update: an agent that was online on OpenAI gets the step moved to DeepSeek and released; the deploy command
+    // checks again (`commands::deploy::deploy_agent`) and is refused the same way.
+    let on_openai =
+        STRUCTURED.replace("provider: deepseek, name: deepseek-flash", "provider: openai, name: gpt-5.4-mini");
+    harness.db.update_agent_flow(&harness.agent.id, &on_openai, "OpenAI").unwrap();
+    release_latest(&harness.db, &harness.agent.id);
+    let agent = harness.db.released_agent(&harness.agent.id).unwrap();
+    assert!(!harness
+        .service
+        .check_compatibility(&agent, &[], false)
+        .unwrap()
+        .items
+        .iter()
+        .any(|item| item.id == "model:fails-online"));
+    harness.db.update_agent_flow(&harness.agent.id, STRUCTURED, "DeepSeek").unwrap();
+    release_latest(&harness.db, &harness.agent.id);
+    let agent = harness.db.released_agent(&harness.agent.id).unwrap();
+    let report = harness.service.check_compatibility(&agent, &[], false).unwrap();
+    let refused = harness.service.deploy(&agent.id, fly_options(), &[], &report).await.unwrap_err();
+    assert!(refused.to_string().contains(sentence), "{refused}");
+    // The file for an own server.
+    let folder = tempfile::tempdir().unwrap();
+    for name in ["menu.grt", "menu.yaml"] {
+        let refused = harness.service.export_agent_file(&agent.id, &folder.path().join(name)).unwrap_err();
+        assert!(refused.to_string().contains(sentence), "{refused}");
+        assert!(!folder.path().join(name).exists());
+    }
+}

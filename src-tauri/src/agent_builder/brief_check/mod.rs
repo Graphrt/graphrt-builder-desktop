@@ -683,6 +683,7 @@ pub async fn check_new_agent(
         log::info!("the check against the request has no {provider} model");
         return Ok(None);
     };
+    let client = crate::model_rules::AppRequestModel::around(provider, client);
     // An agent that waits for the answer to the builder's question has no steps to check yet.
     if super::ask_first::is_waiting(db, agent_id) {
         return Ok(None);

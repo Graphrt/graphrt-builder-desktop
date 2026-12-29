@@ -292,6 +292,7 @@ pub fn proposer_for(
     let choice = crate::credentials::working_default_model(credentials, db, crate::model_lifecycle::today())?;
     let registry = runs.chat_registry()?;
     let chat = registry.get(choice.provider.registry_name()).map_err(|error| AppError::Model(error.to_string()))?;
+    let chat = crate::model_rules::AppRequestModel::around(choice.provider.registry_name(), chat);
     let text_model = graphrt_llm::text_model::ChatTextModel::new(chat, choice.name);
     Ok(Arc::new(graphrt_heal::ModelProposer::new(Arc::new(text_model))))
 }

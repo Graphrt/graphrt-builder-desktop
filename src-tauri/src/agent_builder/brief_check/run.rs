@@ -113,11 +113,8 @@ fn answer_schema(step: &serde_json::Map<String, Json>) -> Option<Json> {
 fn ask_for_json(step: &mut serde_json::Map<String, Json>) {
     let config = super::config::config();
     let Some(schema) = answer_schema(step) else { return };
-    let note = config.run_model_json_note.trim();
-    if !note.is_empty() {
-        // Pretty, so that no `}}` of the schema reads as the end of a template value.
-        let shown = serde_json::to_string_pretty(&schema).unwrap_or_default();
-        let note = note.replace("{schema}", &shown);
+    if !config.run_model_json_note.trim().is_empty() {
+        let note = json_note(&schema);
         if let Some(Json::Array(messages)) = step.get_mut("prompt_template") {
             match messages.last_mut().and_then(|message| message.get_mut("text")) {
                 Some(Json::String(text)) if !text.contains(&note) => {
@@ -139,6 +136,17 @@ fn ask_for_json(step: &mut serde_json::Map<String, Json>) {
             }
         }
     }
+}
+
+/// The note that asks for one JSON object of `schema` (`run_model_json_note`), also for a model that takes no JSON
+/// schema as `response_format` (`model_rules`, DeepSeek). It names JSON, which DeepSeek's JSON mode needs in the prompt.
+pub(crate) fn json_note(schema: &Json) -> String {
+    // Pretty, so that no `}}` of the schema reads as the end of a template value.
+    let shown = serde_json::to_string_pretty(schema).unwrap_or_default();
+    let note = super::config::config().run_model_json_note.trim();
+    let note =
+        if note.is_empty() { "Answer with one JSON object that follows this JSON schema:\n{schema}" } else { note };
+    note.replace("{schema}", &shown)
 }
 
 /// `flow_yaml` with every model step on Graphrt Credit asking for `model` (steps on the person's own keys are left as

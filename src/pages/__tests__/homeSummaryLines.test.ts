@@ -129,7 +129,7 @@ describe('Runner card line', () => {
   })
 
   it('names the provider and the scheduled agents', () => {
-    expect(describeConnectedRunner({ defaultModel: { provider: 'deepseek', name: 'deepseek-chat' }, scheduledAgentCount: 2 })).toBe('DeepSeek connected · 2 agents scheduled')
+    expect(describeConnectedRunner({ defaultModel: { provider: 'deepseek', name: 'deepseek-flash' }, scheduledAgentCount: 2 })).toBe('DeepSeek connected · 2 agents scheduled')
     expect(describeConnectedRunner({ defaultModel: { provider: 'ollama', name: 'llama3' }, scheduledAgentCount: 0 })).toBe('Ollama connected')
     expect(describeConnectedRunner({ defaultModel: null, scheduledAgentCount: 3 })).toBeNull()
   })

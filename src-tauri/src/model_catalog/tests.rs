@@ -29,7 +29,7 @@ impl ModelListFetcher for ScriptedFetcher {
             if self.reject_deepseek {
                 Err(AppError::Model("the key was rejected by the provider".into()))
             } else {
-                Ok(json!({"data": [{"id": "deepseek-reasoner"}, {"id": "deepseek-chat"}]}))
+                Ok(json!({"data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-flash"}]}))
             }
         } else if url.ends_with("/api/tags") {
             Err(AppError::Model("could not reach the provider".into()))
@@ -105,10 +105,10 @@ fn gemini_list_keeps_generate_content_models_without_prefix() {
 #[test]
 fn deepseek_and_ollama_lists() {
     let deepseek =
-        parse_models(ModelProvider::Deepseek, &json!({"data": [{"id": "deepseek-reasoner"}, {"id": "deepseek-chat"}]}));
+        parse_models(ModelProvider::Deepseek, &json!({"data": [{"id": "deepseek-v4-pro"}, {"id": "deepseek-flash"}]}));
     assert_eq!(
         deepseek.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(),
-        ["deepseek-chat", "deepseek-reasoner"]
+        ["deepseek-flash", "deepseek-v4-pro"]
     );
     let ollama = parse_models(
         ModelProvider::Ollama,
@@ -159,7 +159,7 @@ async fn lists_configured_providers_only_and_hides_an_unreachable_ollama() {
     let providers: Vec<ModelProvider> = lists.iter().map(|list| list.provider).collect();
     assert_eq!(providers, [ModelProvider::Openai, ModelProvider::Deepseek]);
     assert_eq!(ids(&lists[0]), ["gpt-4o", "gpt-4o-mini"]);
-    assert_eq!(ids(&lists[1]), ["deepseek-chat", "deepseek-reasoner"]);
+    assert_eq!(ids(&lists[1]), ["deepseek-flash", "deepseek-v4-pro"]);
     // OpenAI, DeepSeek and the (failing) local Ollama were asked.
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 3);
     let headers = fetcher.seen_headers.lock().unwrap();

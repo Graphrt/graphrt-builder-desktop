@@ -72,7 +72,7 @@ pub(crate) fn recommended_keyed_model(provider: ModelProvider) -> Option<&'stati
 }
 
 /// DeepSeek's OpenAI-compatible endpoint (graphrt's OpenAI client also reads
-/// `deepseek-reasoner`'s `reasoning_content`).
+/// `reasoning_content`, the thinking of `deepseek-flash`).
 const DEEPSEEK_BASE_URL: &str = "https://api.deepseek.com/v1";
 
 /// Providers offered on the Welcome and Connections screens. The serialized
@@ -1044,7 +1044,9 @@ pub fn build_model_registry(store: &CredentialStore, db: &Database) -> AppResult
         }
     }
     if let Some((settings, api_key)) = azure_openai_connection(store, db)? {
-        registry.add(ModelProvider::AzureOpenai.registry_name(), settings.chat_model(api_key)?);
+        // No rule names an Azure deployment; the wrapper leaves out what Azure does not know (`model_rules`).
+        let provider = ModelProvider::AzureOpenai.registry_name();
+        registry.add(provider, crate::model_rules::RuleFittedModel::around(provider, settings.chat_model(api_key)?));
     }
     if let Some((settings, secret)) = bedrock_connection(store, db)? {
         registry.add(ModelProvider::Bedrock.registry_name(), settings.chat_model(secret)?);
@@ -1448,7 +1450,7 @@ mod tests {
 
         store.set_api_key(ModelProvider::Deepseek, SECRET_KEY).unwrap();
         let choice = default_model(&store, &db).unwrap();
-        assert_eq!(choice, ModelChoice { provider: ModelProvider::Deepseek, name: "deepseek-chat".into() });
+        assert_eq!(choice, ModelChoice { provider: ModelProvider::Deepseek, name: "deepseek-flash".into() });
 
         store.set_api_key(ModelProvider::Gemini, SECRET_KEY).unwrap();
         let choice = default_model(&store, &db).unwrap();

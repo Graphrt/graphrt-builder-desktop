@@ -25,7 +25,8 @@ Every refusal says which file and why (`ChatFileProblem`); nothing is dropped qu
 ## Pictures and the builder's model
 
 A picture is sent only to a model that looks at pictures (`chat_files::model_sees_pictures`: Claude, Gemini, GPT-4o /
-4.1 / 5 / 6, and the o-series only on Azure OpenAI, since OpenAI shut those down; local and command-line providers do not). For any other model the file is refused when it is
+4.1 / 5 / 6, the o-series only on Azure OpenAI, since OpenAI shut those down, and DeepSeek's deepseek-flash (not
+deepseek-v4-pro); local and command-line providers do not). For any other model the file is refused when it is
 added, naming the model, and again when the request is sent. Add a model to that list when a provider ships one
 that sees pictures.
 

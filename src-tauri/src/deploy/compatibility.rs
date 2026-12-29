@@ -87,6 +87,9 @@ pub struct CompatibilityFacts {
     /// Settings of the agent's and its helpers' steps that the online copy sends fitted to their models, or that a
     /// model refuses and could not be fitted ([`describe_fit_change`], one line each).
     pub settings_fitted_online: Vec<String>,
+    /// Steps of the agent and its helpers whose model online refuses what the step asks and nothing can fit
+    /// ([`fails_online`], one sentence each, with what to do).
+    pub steps_failing_online: Vec<String>,
     /// Graphrt Credit can go online: the tools build the `graphrt` provider (`OnlineSupport::graphrt_credit`) and
     /// this host can give it (a Graphrt Studio team with its router token and the member who publishes).
     pub graphrt_credit_online: bool,
@@ -417,6 +420,7 @@ pub fn check_compatibility(facts: &CompatibilityFacts) -> CompatibilityReport {
     items.extend(azure_openai_embeddings_item(facts));
     items.extend(fallbacks_item(facts));
     items.extend(settings_item(facts));
+    items.extend(failing_steps_item(facts));
     items.extend(graphrt_credit_item(facts));
     items.extend(ability_items(facts));
     if let (true, Some(problem)) = (facts.abilities.helpers, &facts.helpers_problem) {
@@ -601,7 +605,9 @@ pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::mo
             Fix::NoForcedTool => "a forced tool call".to_owned(),
             Fix::SetEffort { .. } | Fix::RemoveEffort { .. } => "the step's reasoning level".to_owned(),
             Fix::EndsWithAssistant => "a prompt that ends with an Assistant message".to_owned(),
-            Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
+            Fix::TurnThinkingOff { .. } => "tools while it thinks".to_owned(),
+            Fix::JsonSchemaAsJsonObject => "a structured answer with a JSON schema".to_owned(),
+            Fix::ThinkingCountsInMaxTokens { .. } | Fix::BackupThinks => return String::new(),
         };
         return format!("{step}: the backup model {model} does not take {refused}, so online it may refuse the call.");
     }
@@ -612,19 +618,60 @@ pub fn describe_fit_change(helper: Option<&str>, change: &crate::agent_graph::mo
         Fix::NoForcedTool => "the answer is read from text, not from a forced tool call".to_owned(),
         Fix::SetEffort { to, .. } => format!("the reasoning level is set to {to}"),
         Fix::RemoveEffort { from, .. } => format!("the reasoning level {from} is left out"),
+        Fix::TurnThinkingOff { .. } => "thinking is turned off".to_owned(),
+        Fix::JsonSchemaAsJsonObject => {
+            return format!(
+                "{step}: {model} takes no JSON schema for a structured answer, so this step fails online. On this \
+                 computer the app asks for JSON with the schema in the prompt."
+            )
+        }
         Fix::EndsWithAssistant => {
             return format!(
                 "{step}: {model} refuses a prompt that ends with an Assistant message, so this step fails online. \
                  End the prompt with a User message."
             )
         }
-        Fix::ThinkingCountsInMaxTokens { .. } => return String::new(),
+        Fix::ThinkingCountsInMaxTokens { .. } | Fix::BackupThinks => return String::new(),
     };
     match change.place {
         ModelPlace::Memory => format!("{step}, memory model {model}: {what}."),
         ModelPlace::Summary => format!("{step}, summary model {model}: {what}."),
         ModelPlace::Step | ModelPlace::Backup => format!("{step} ({model}): {what}."),
     }
+}
+
+/// Whether `change` makes its step fail on every online run: the step's own model takes no JSON schema for its
+/// structured answer (DeepSeek). On this computer the request is fitted; online nothing can fit it. A prompt that
+/// ends with an Assistant message is not counted: a chatbot with memory can still answer.
+pub fn fails_online(change: &crate::agent_graph::model_fit::FitChange) -> bool {
+    change.place == crate::agent_graph::closing_models::ModelPlace::Step
+        && change.fix == crate::model_rules::Fix::JsonSchemaAsJsonObject
+}
+
+/// What to do about a step that [`fails_online`], in one sentence. `helper`: the helper agent whose step it is.
+pub fn failing_online_sentence(helper: Option<&str>, change: &crate::agent_graph::model_fit::FitChange) -> String {
+    let step = change.step_title.as_deref().unwrap_or(&change.step_id);
+    let step = match helper {
+        Some(helper) => format!("{helper}, {step}"),
+        None => step.to_owned(),
+    };
+    format!(
+        "{step} asks {model} for a structured answer, and online {model} refuses its JSON schema. Pick another model \
+         for that step, or keep the agent on this computer.",
+        model = change.model
+    )
+}
+
+/// The steps that cannot run online on their model ([`fails_online`]).
+fn failing_steps_item(facts: &CompatibilityFacts) -> Option<CompatibilityItem> {
+    (!facts.steps_failing_online.is_empty()).then(|| CompatibilityItem {
+        id: "model:fails-online".into(),
+        level: CompatibilityLevel::Blocker,
+        title: "A step can't run online on this model".into(),
+        detail: facts.steps_failing_online.join(" "),
+        fix: None,
+        fix_label: None,
+    })
 }
 
 /// The settings the online copy fits to its models, and those a model online refuses that nothing could fit.

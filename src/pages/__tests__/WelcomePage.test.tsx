@@ -145,7 +145,7 @@ describe('WelcomePage wizard', () => {
     expect(setWelcomeChoiceSpy).toHaveBeenCalledWith('api-key')
   })
 
-  it('saves a DeepSeek key with deepseek-chat as the default model', async () => {
+  it('saves a DeepSeek key with deepseek-flash as the default model', async () => {
     const setDefaultModelSpy = vi.spyOn(sampleCredentialsBackend, 'setDefaultModel')
     await openThinkingStep()
     pickApproach('Use my company’s API key')
@@ -155,7 +155,7 @@ describe('WelcomePage wizard', () => {
     goFromConnectToDone()
     clickButton('Build my first agent')
     expect(await screen.findByText('New agent screen')).toBeInTheDocument()
-    expect(setDefaultModelSpy).toHaveBeenCalledWith({ provider: 'deepseek', name: 'deepseek-chat' })
+    expect(setDefaultModelSpy).toHaveBeenCalledWith({ provider: 'deepseek', name: 'deepseek-flash' })
   })
 
   it('saves the Ollama address and llama3.2 for free private AI', async () => {

@@ -69,7 +69,7 @@ export function listModelCardTemplates(): Connection[] {
     state: 'available',
     connectedLabel: messages().connections.connected,
     connectedDescription: messages().connections.keyInCredentialstoreshortnameNotUsedYet(getCredentialStoreShortName()),
-    availableDescription: messages().connections.deepseekV3AndR1DeepseekChat,
+    availableDescription: messages().connections.deepseekFlashAndV4Pro,
     setupActionLabel: messages().connections.addKey,
   },
   {
