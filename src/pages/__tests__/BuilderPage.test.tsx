@@ -433,6 +433,43 @@ describe('BuilderPage', () => {
     })
   })
 
+  it('keeps a prefilled request the app\'s after an edit, and a box emptied and typed again is the person\'s', async () => {
+    const reviseAgentSpy = vi.spyOn(sampleBuilderBackend, 'reviseAgent')
+    const fixRequest = 'The step "Read laporan_gaji.xlsx" failed: column Gaji Pokok not found. Please fix this step.'
+    renderBuilderPage('maps-leads', { [builderAskParam]: fixRequest })
+    await screen.findByText('Write a short message')
+    const prompt = screen.getByLabelText('Describe a change')
+
+    fireEvent.change(prompt, { target: { value: `${fixRequest} Keep the rest.` } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(reviseAgentSpy).toHaveBeenLastCalledWith('maps-leads', `${fixRequest} Keep the rest.`, 'generated', expect.any(Function))
+    await act(async () => {
+      await reviseAgentSpy.mock.results[0].value
+    })
+
+    // After sending, the next words are typed by the person.
+    fireEvent.change(prompt, { target: { value: 'Skip places with fewer than 50 reviews' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(reviseAgentSpy).toHaveBeenLastCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', 'typed', expect.any(Function))
+    await act(async () => {
+      await reviseAgentSpy.mock.results[1].value
+    })
+  })
+
+  it('counts a prefilled box the person empties and types again as typed', async () => {
+    const reviseAgentSpy = vi.spyOn(sampleBuilderBackend, 'reviseAgent')
+    renderBuilderPage('maps-leads', { [builderAskParam]: 'The step "Search Google Maps" failed. Please fix this step.' })
+    await screen.findByText('Write a short message')
+    const prompt = screen.getByLabelText('Describe a change')
+    fireEvent.change(prompt, { target: { value: '' } })
+    fireEvent.change(prompt, { target: { value: 'Skip places with fewer than 50 reviews' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    expect(reviseAgentSpy).toHaveBeenCalledWith('maps-leads', 'Skip places with fewer than 50 reviews', 'typed', expect.any(Function))
+    await act(async () => {
+      await reviseAgentSpy.mock.results[0].value
+    })
+  })
+
   it('sends the request on Enter and starts a new line on Shift+Enter', async () => {
     const reviseAgentSpy = vi.spyOn(sampleBuilderBackend, 'reviseAgent')
     renderBuilderPage()

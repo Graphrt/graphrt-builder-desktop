@@ -157,8 +157,8 @@ a title and a short summary filled in, which you can edit before you submit it, 
 ## Report a problem
 
 **Report a problem** sits in the sidebar above Settings, in **Settings > About**, on the
-error screen, on a failed run and in the notice after a crash. The app sends nothing
-itself: it opens one of these and you send the report yourself.
+error screen, on a failed run and in the notice after a crash. The app does not send the
+report: it opens one of these and you send the report yourself.
 
 - **Open the report form**: `https://console.graphrt.com/report` in your browser, with
   the technical data after `#` of the address (the part a browser never sends to a

@@ -183,7 +183,7 @@ describe('files and pictures in the builder chat', () => {
     expect(screen.queryByRole('button', { name: 'Remove a.pdf' })).not.toBeInTheDocument()
     fireEvent.change(box, { target: { value: 'Use this' } })
     fireEvent.click(screen.getByRole('button', { name: 'Send' }))
-    expect(reviseSpy.mock.calls[0][3]).toEqual({ paths: ['b.pdf'], pastedPictures: [] })
+    expect(reviseSpy.mock.calls[0][4]).toEqual({ paths: ['b.pdf'], pastedPictures: [] })
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 50))
     })
