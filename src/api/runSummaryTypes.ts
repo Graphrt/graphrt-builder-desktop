@@ -98,6 +98,10 @@ export interface RunBudget {
   tokensUsed: number
   /** Millionths of a dollar at list prices; null when a model has no known price. */
   estimatedCostMicros: number | null
+  /** What the steps on models with a known price cost (millionths of a dollar): the whole cost only when `estimatedCostMicros` is set. */
+  pricedCostMicros: number
+  /** The paid models the run used that the app has no price for (sorted). */
+  unpricedModels: string[]
   /** The agent's limit now. */
   limit: SpendingLimit
   /** graphrt stopped the run, or answered without tools, at the limit. */

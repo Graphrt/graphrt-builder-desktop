@@ -2,9 +2,9 @@
 //! per run" can be given in money (graphrt counts cost in millionths of a dollar here).
 //!
 //! graphrt ships no price list (prices change too often), so the app keeps this short one.
-//! A model that is not listed costs nothing to the budget: graphrt then reports
-//! `price_missing` and only the token limit applies, which the run view says. Models on
-//! this computer (Ollama, local CLIs) cost nothing.
+//! A model that is not listed costs nothing to graphrt's budget: graphrt then reports
+//! `price_missing` and only the token limit applies, which the run view says. To people its
+//! cost is unknown ([`is_paid_provider`]). Models on this computer (Ollama, local CLIs) cost nothing.
 
 use std::sync::{PoisonError, RwLock};
 
@@ -117,15 +117,14 @@ fn priced_name(provider: &str, model: &str) -> Option<String> {
     listed(&base).then_some(base)
 }
 
-/// Providers that bill per token (the others run on this computer and cost nothing). Graphrt Credit
-/// ([`ROUTER_PROVIDER`]) bills the team's wallet at the router's prices, which this process knows only
-/// for models it asked the router about (a run asks before it starts): a step on one it never asked
-/// about has an unknown cost, never a free one.
-const PAID_PROVIDERS: [&str; 5] = ["openai", "anthropic", "gemini", "bedrock", ROUTER_PROVIDER];
-
-/// Whether models of `provider` cost money (an API provider, not a model on this computer).
+/// Whether models of `provider` cost money: every provider except the models on this computer (Ollama and the
+/// local CLIs, `*-cli`, which run on the person's own subscription). A paid model this list has no price for
+/// (DeepSeek, an Azure OpenAI deployment, a provider the app does not know) has an unknown cost, never a free one.
+/// Graphrt Credit ([`ROUTER_PROVIDER`]) bills the team's wallet at the router's prices, which this process knows
+/// only for models it asked the router about (a run asks before it starts).
 pub fn is_paid_provider(provider: &str) -> bool {
-    PAID_PROVIDERS.contains(&provider)
+    let provider = provider.trim();
+    !(provider == "ollama" || provider.ends_with("-cli"))
 }
 
 /// Gives `registry` the list prices of the known models.
@@ -250,7 +249,11 @@ mod tests {
         assert!(has_list_price("bedrock", crate::bedrock::DEFAULT_MODELS[1]));
         assert!(is_paid_provider("bedrock"));
         assert!(is_paid_provider(ROUTER_PROVIDER), "Graphrt Credit is paid from the team's wallet");
+        assert!(is_paid_provider("deepseek"), "DeepSeek bills per token; the app has no price for it");
+        assert!(is_paid_provider("azure-openai"), "the company's own deployment bills per token");
         assert!(!is_paid_provider("ollama"));
+        assert!(!is_paid_provider("codex-cli"));
+        assert!(!is_paid_provider("claude-code-cli"));
         assert!(!has_list_price("ollama", "llama3.2"));
     }
 

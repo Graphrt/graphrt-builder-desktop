@@ -7,7 +7,9 @@
 //! current version for a step under a helper's frame). A call that failed over to a backup model
 //! (`model_failover` progress) is priced at the backup's price: graphrt reports no tokens per
 //! call, so a step whose calls were answered by both is split by its calls (an agent's turns,
-//! `agent_step`). It is `None` when a paid model has no price. Whether the limit was reached comes from graphrt: a `budget` progress event (the
+//! `agent_step`). It is `None` when a paid model has no price: the cost of the steps on priced models is then
+//! kept apart, with the models whose price is not known, so no screen shows that part as the whole
+//! cost. Whether the limit was reached comes from graphrt: a `budget` progress event (the
 //! last answer was given without tools) or a run that failed with `limit_exceeded`.
 
 use std::collections::HashMap;
@@ -26,12 +28,18 @@ const CONTAINER_NODE_KINDS: &[&str] = &["iteration", "loop"];
 const MODEL_NODE_KINDS: &[&str] = &["agent", "llm", "question-classifier", "parameter-extractor"];
 
 /// Keep `src/api/runSummaryTypes.ts` in sync.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunBudget {
     pub tokens_used: u64,
     /// In millionths of a dollar; `None` when a step used a paid model without a known price.
     pub estimated_cost_micros: Option<u64>,
+    /// What the steps on models with a known price cost, in millionths of a dollar. The whole cost only when
+    /// `estimated_cost_micros` is set; otherwise a part of it.
+    pub priced_cost_micros: u64,
+    /// The paid models this run used that the app has no price for (names as the steps have them, sorted). A step
+    /// whose model cannot be named makes the cost unknown without a name here.
+    pub unpriced_models: Vec<String>,
     /// The agent's limit now (it applies to its next runs too).
     pub limit: SpendingLimit,
     /// graphrt stopped the run, or made its last answer without tools, at the limit.
@@ -46,7 +54,9 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
     let limit = spending::load(db, &run.agent_id)?;
     let mut models = ModelsByFlow::new(db, run)?;
     let mut tokens_used = 0_u64;
-    let mut cost_micros = Some(0_u64);
+    let mut priced_cost_micros = 0_u64;
+    let mut cost_known = true;
+    let mut unpriced_models: Vec<String> = Vec::new();
     let mut kinds: HashMap<String, String> = HashMap::new();
     let mut calls: HashMap<String, StepCalls> = HashMap::new();
     let mut limit_reached = run.error_message.as_deref().is_some_and(is_budget_stop);
@@ -100,14 +110,52 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
                 let model = models.model_of(text("frame").unwrap_or_default(), text("node_id").unwrap_or_default());
                 let step_calls = text("exec_id").and_then(|exec_id| calls.get(exec_id)).cloned().unwrap_or_default();
                 // A step that used tokens with a model nobody can name has an unknown cost.
-                let step_cost = model.and_then(|model| step_calls.cost(&model, &usage, day));
-                cost_micros = cost_micros.zip(step_cost).map(|(total, cost)| total.saturating_add(cost));
+                let Some(model) = model else {
+                    cost_known = false;
+                    continue;
+                };
+                let step_cost = step_calls.cost(&model, &usage, day);
+                priced_cost_micros = priced_cost_micros.saturating_add(step_cost.priced_micros);
+                for name in step_cost.unpriced {
+                    cost_known = false;
+                    if !unpriced_models.contains(&name) {
+                        unpriced_models.push(name);
+                    }
+                }
             }
             _ => {}
         }
     }
     let tokens_used = tokens_used.max(run_tokens);
-    Ok(RunBudget { tokens_used, estimated_cost_micros: cost_micros, limit, limit_reached })
+    unpriced_models.sort();
+    Ok(RunBudget {
+        tokens_used,
+        estimated_cost_micros: cost_known.then_some(priced_cost_micros),
+        priced_cost_micros,
+        unpriced_models,
+        limit,
+        limit_reached,
+    })
+}
+
+/// The cost of one step's calls: the part on models with a price, and the models without one.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct StepCost {
+    priced_micros: u64,
+    unpriced: Vec<String>,
+}
+
+impl StepCost {
+    fn add(&mut self, model: &(String, String), usage: &graphrt_core::Usage, day: chrono::NaiveDate) {
+        match price_of(&model.0, &model.1, usage, day) {
+            Some(cost) => self.priced_micros = self.priced_micros.saturating_add(cost),
+            None => {
+                if !self.unpriced.contains(&model.1) {
+                    self.unpriced.push(model.1.clone());
+                }
+            }
+        }
+    }
 }
 
 /// The model calls of one step: its turns (agents report each one) and the backup models that
@@ -120,13 +168,14 @@ struct StepCalls {
 
 impl StepCalls {
     /// The cost of the step's `usage`: at `main`'s price, except the share of the calls a backup
-    /// answered, at that backup's price. `None` when a paid model of it has no price.
-    fn cost(&self, main: &(String, String), usage: &graphrt_core::Usage, day: chrono::NaiveDate) -> Option<u64> {
+    /// answered, at that backup's price. A paid model without a price is named instead.
+    fn cost(&self, main: &(String, String), usage: &graphrt_core::Usage, day: chrono::NaiveDate) -> StepCost {
+        let mut cost = StepCost::default();
         if self.backups.is_empty() {
-            return price_of(&main.0, &main.1, usage, day);
+            cost.add(main, usage, day);
+            return cost;
         }
         let calls = self.turns.max(self.backups.len() as u64).max(1);
-        let mut total = 0_u64;
         let mut by_model: Vec<(&(String, String), u64)> = Vec::new();
         for backup in &self.backups {
             match by_model.iter_mut().find(|(model, _)| *model == backup) {
@@ -139,9 +188,9 @@ impl StepCalls {
             by_model.push((main, main_calls));
         }
         for (model, count) in by_model {
-            total = total.saturating_add(price_of(&model.0, &model.1, &share(usage, count, calls), day)?);
+            cost.add(model, &share(usage, count, calls), day);
         }
-        Some(total)
+        cost
     }
 }
 
@@ -396,6 +445,7 @@ graph:
                                  "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}})];
         let budget = run_budget(&db, &run, &events).unwrap();
         assert_eq!((budget.tokens_used, budget.estimated_cost_micros, budget.limit_reached), (20, None, false));
+        assert_eq!((budget.priced_cost_micros, budget.unpriced_models), (0, vec!["gpt-9-imaginary".to_owned()]));
 
         run.status = RunStatus::Failed;
         run.error_message = Some("step limit exceeded".into());
@@ -413,6 +463,56 @@ graph:
             (10_000, false),
             "the run's total counts the failed step"
         );
+    }
+
+    /// DeepSeek bills per token and the app has no price for it: its run costs an unknown amount, never $0.
+    /// Mixed with a priced model, the priced part stays apart from the whole.
+    #[test]
+    fn a_deepseek_step_has_an_unknown_cost_and_a_priced_step_beside_it_is_only_a_part() {
+        let db = Database::open_in_memory().unwrap();
+        let usage = json!({"prompt_tokens": 1000, "completion_tokens": 1000, "total_tokens": 2000});
+        let deepseek_only =
+            LEAD.replace("provider: openai, name: gpt-4o-mini", "provider: deepseek, name: deepseek-flash");
+        let agent = db
+            .create_agent(NewAgent {
+                name: "DeepSeek".into(),
+                kind: AgentKind::Task,
+                description: String::new(),
+                flow_yaml: deepseek_only,
+            })
+            .unwrap();
+        let run = db.insert_run(&agent.id, agent.current_version, RunTrigger::Test).unwrap();
+        let done =
+            json!({"type": "node_succeeded", "frame": "", "node_id": "assistant", "exec_id": "e1", "usage": usage});
+        let budget = run_budget(&db, &run, &[done]).unwrap();
+        assert_eq!(budget.estimated_cost_micros, None, "not $0.00");
+        assert_eq!((budget.priced_cost_micros, budget.unpriced_models.clone()), (0, vec!["deepseek-flash".to_owned()]));
+
+        let mixed = LEAD
+            .replace(
+                "    - { id: end,",
+                "    - { id: second, type: llm, model: { provider: azure-openai, name: my-gpt }, prompt_template: [] }\n    - { id: end,",
+            );
+        let agent = db
+            .create_agent(NewAgent {
+                name: "Mixed".into(),
+                kind: AgentKind::Task,
+                description: String::new(),
+                flow_yaml: mixed,
+            })
+            .unwrap();
+        let run = db.insert_run(&agent.id, agent.current_version, RunTrigger::Test).unwrap();
+        let events = vec![
+            json!({"type": "node_succeeded", "frame": "", "node_id": "assistant", "exec_id": "e1", "usage": usage}),
+            json!({"type": "node_succeeded", "frame": "", "node_id": "second", "exec_id": "e2", "usage": usage}),
+        ];
+        let budget = run_budget(&db, &run, &events).unwrap();
+        assert_eq!(budget.estimated_cost_micros, None, "the known part is not the whole cost");
+        assert_eq!(budget.priced_cost_micros, 750, "gpt-4o-mini's part");
+        assert_eq!(budget.unpriced_models, vec!["my-gpt".to_owned()]);
+        let json = serde_json::to_value(&budget).unwrap();
+        assert_eq!(json["pricedCostMicros"], 750);
+        assert_eq!(json["unpricedModels"], json!(["my-gpt"]));
     }
 
     fn credit_agent(db: &Database, model: &str) -> crate::storage::models::Agent {

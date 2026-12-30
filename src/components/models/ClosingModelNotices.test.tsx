@@ -47,6 +47,9 @@ describe('the saved default model on the list', () => {
     unmount()
 
     setLocale('id')
+    const builder = render(<DefaultModelClosingNotice place="builder" />)
+    expect(await screen.findByText('Builder memakai gpt-5.4-mini karena gpt-4o-mini, model bawaan kamu, sudah ditutup.')).toBeInTheDocument()
+    builder.unmount()
     render(<DefaultModelClosingNotice place="connections" />)
     expect(await screen.findByText('OpenAI sudah menutup gpt-4o-mini pada 14 Januari 2027')).toBeInTheDocument()
     expect(screen.getByText('gpt-4o-mini masih tersimpan sebagai model bawaan kamu. Sampai kamu memilih model lain, builder memakai gpt-5.4-mini sebagai gantinya.')).toBeInTheDocument()

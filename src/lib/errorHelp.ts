@@ -113,12 +113,14 @@ export interface ClosedModelFailure {
   workflow?: string
   /** The step is in this helper agent (its name). */
   helper?: string
+  /** What the provider answered, in its own words; absent when it said nothing (the model has no price). */
+  providerMessage?: string
 }
 
 /** A `closed_model` value read from an event, or null when it is not one. */
 export function readClosedModel(value: unknown): ClosedModelFailure | null {
   if (!value || typeof value !== 'object') return null
-  const { provider, model, closes, replacement, workflow, helper } = value as Record<string, unknown>
+  const { provider, model, closes, replacement, workflow, helper, providerMessage } = value as Record<string, unknown>
   if (typeof provider !== 'string' || typeof model !== 'string' || typeof closes !== 'string' || typeof replacement !== 'string') return null
   return {
     provider,
@@ -127,6 +129,7 @@ export function readClosedModel(value: unknown): ClosedModelFailure | null {
     replacement,
     ...(typeof workflow === 'string' ? { workflow } : {}),
     ...(typeof helper === 'string' ? { helper } : {}),
+    ...(typeof providerMessage === 'string' ? { providerMessage } : {}),
   }
 }
 

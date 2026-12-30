@@ -6,6 +6,7 @@ import { collectNodeTracks, type NodeTrack } from '@/pages/agent-run/runNodeTrac
 import { buildRunStepViews, type RunStepView } from '@/pages/agent-run/runSteps'
 import type { RunStepTemplate } from '@/pages/agent-run/runProgress'
 import { isRecord, parseFrame, readString } from '@/pages/agent-run/runEventValues'
+import { messages } from '@/i18n'
 
 /**
  * Maps a run's graphrt events onto the Nodes canvas (spec D1–D3, artboards 35, 36, 44):
@@ -260,8 +261,8 @@ export function describeCurrentItem(graph: AgentGraph, runState: RunCanvasState)
   for (const node of graph.nodes) {
     const loop = runState.nodes[node.id]?.loop
     if (!loop || loop.currentNumber === null || !['running', 'waiting'].includes(runState.nodes[node.id].status)) continue
-    const noun = /^for each (.+)$/i.exec(node.displayTitle.trim())?.[1]?.toLowerCase() ?? (loop.isLoop ? 'round' : 'item')
-    return loop.total === null ? `${noun} ${loop.currentNumber}` : `${noun} ${loop.currentNumber} of ${loop.total}`
+    const noun = /^for each (.+)$/i.exec(node.displayTitle.trim())?.[1]?.toLowerCase() ?? messages().agentRun.iterationNoun(loop.isLoop)
+    return loop.total === null ? `${noun} ${loop.currentNumber}` : messages().agentRun.currentOfTotal(noun, loop.currentNumber, loop.total)
   }
   return null
 }

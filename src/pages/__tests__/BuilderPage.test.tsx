@@ -9,6 +9,7 @@ import { isSampleWorkflowSecretConfigured, resetSampleCredentials, sampleCredent
 import { resetSamplePlugins, samplePluginsBackend, setSampleAgentPluginNeeds, setSampleBrowserRuntimeStatus } from '@/api/sampleBackend/plugins'
 import type { BuildProgress, WorkflowSecretStatus } from '@/api/types'
 import { agentPath, agentRoutePatterns, builderAskParam, routePaths } from '@/routes'
+import { setLocale } from '@/i18n'
 import { testRunRequestState } from '../agent-builder/testRunRequest'
 import { installReactFlowTestEnvironment } from '@/test/reactFlowTestEnvironment'
 import { LocationProbe } from '@/test/runTestUtils'
@@ -311,6 +312,20 @@ describe('BuilderPage', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Keychain is locked')
     expect(screen.getByLabelText(/Value for/)).toBeInTheDocument()
+  })
+
+  it('counts the steps and approvals of the agent with the words of the app\'s language', async () => {
+    const { unmount } = renderBuilderPage()
+    const chat = screen.getByRole('region', { name: 'Chat' })
+    expect(await within(chat).findByText(/^Your agent has 6 steps\./)).toBeInTheDocument()
+    expect(within(chat).getByText(/^6 steps · \d+ approvals?$/)).toBeInTheDocument()
+    unmount()
+    setLocale('id')
+    renderBuilderPage()
+    const obrolan = screen.getByRole('region', { name: 'Chat' })
+    expect(await within(obrolan).findByText(/^Agent kamu punya 6 langkah\./)).toBeInTheDocument()
+    expect(within(obrolan).getByText(/^6 langkah · \d+ persetujuan$/)).toBeInTheDocument()
+    expect(within(obrolan).queryByText(/\b(steps?|approvals?)\b/)).not.toBeInTheDocument()
   })
 
   it('opens with the plugin setup card as the first builder message when plugins are not ready', async () => {

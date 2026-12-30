@@ -168,7 +168,7 @@ function buildClosedModelRun(nowMs: number): SeededRun {
   const startMs = nowMs - 2 * dayMs
   const said = 'The model `gpt-4o-mini` does not exist or you do not have access to it.'
   const error = `OpenAI shut down the model gpt-4o-mini on 14 January 2027, so this step can no longer run. Open the agent and switch its steps to gpt-5.4-mini. OpenAI said: ${said}`
-  const closedModel = { provider: 'openai', model: 'gpt-4o-mini', closes: '2027-01-14', replacement: 'gpt-5.4-mini' }
+  const closedModel = { provider: 'openai', model: 'gpt-4o-mini', closes: '2027-01-14', replacement: 'gpt-5.4-mini', providerMessage: said }
   const timed: Array<{ atMs: number; event: GraphrtEvent }> = [
     { atMs: startMs, event: { type: 'run_started' } },
     { atMs: startMs + secondMs, event: { type: 'node_started', node_id: 'search_maps', title: 'Search Google Maps' } },

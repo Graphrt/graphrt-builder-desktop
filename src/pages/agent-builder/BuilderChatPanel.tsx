@@ -25,10 +25,6 @@ import { DefaultModelClosingNotice } from '@/components/models/ClosingModelNotic
 const outlineButtonClassNames =
   'h-8 cursor-pointer rounded-lg border border-line-strong bg-surface px-3 text-[13px] font-medium text-ink hover:bg-subtle disabled:cursor-not-allowed disabled:opacity-50'
 
-function pluralize(count: number, singular: string, plural: string): string {
-  return `${count} ${count === 1 ? singular : plural}`
-}
-
 interface AgentSummaryReplyProps {
   agentId: string
   agentName: string
@@ -40,7 +36,7 @@ interface AgentSummaryReplyProps {
 /** First assistant reply: the build's explanation (when saved) and a summary of the agent's current steps. */
 function AgentSummaryReply({ agentId, agentName, steps, openingExplanation }: AgentSummaryReplyProps) {
   const approvalCount = steps.filter((flowStep) => flowStep.needsApproval).length
-  const stepCountLabel = pluralize(steps.length, 'step', 'steps')
+  const stepCountLabel = messages().builder.stepCount(steps.length)
   return (
     <div className={`${assistantBlockClassNames} gap-3`}>
       {openingExplanation && <BuilderExplanation text={openingExplanation} agentId={agentId} />}
@@ -53,7 +49,7 @@ function AgentSummaryReply({ agentId, agentName, steps, openingExplanation }: Ag
           <span className="rounded-full bg-brand-soft px-2 py-[3px] text-[12px] font-medium text-brand-strong">{messages().builder.checked}</span>
         </div>
         <span className="text-[13px] text-body">
-          {stepCountLabel} · {pluralize(approvalCount, 'approval', 'approvals')}
+          {stepCountLabel} · {messages().builder.approvalCount(approvalCount)}
         </span>
       </div>
     </div>

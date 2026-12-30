@@ -62,6 +62,33 @@ function describeKnownProblem(message: string, host: string | null): string | nu
   return statusCode === null ? null : describeStatus(statusCode, host)
 }
 
+/** graphrt's labels in front of a provider's answer: the round or item of a loop or iteration, then "bad request". */
+const badRequestLabelPattern = /^((?:(?:iteration item|loop round) \d+ failed:\s*)*)bad request:\s*/i
+
+/**
+ * The text for the "Original message" box under an explained run error: the words of whoever answered, not the
+ * app's own sentence (which the box's headline already says in the person's language).
+ *
+ * - A model its vendor shut down: only what the provider answered (`closedModel.providerMessage`), nothing when it
+ *   said nothing. A run stored before the app kept those words apart has them after "<vendor> said: ".
+ * - A model that refused the request (`model_bad_request`): the provider's answer without graphrt's "bad request"
+ *   label, which is wrong for an unknown model (404) and says nothing the answer does not.
+ * - Anything else: the error as it is.
+ *
+ * @example
+ * originalMessage('bad request: The model `gpt-4o-mni` does not exist', 'model_bad_request', null)
+ * // 'The model `gpt-4o-mni` does not exist'
+ */
+export function originalMessage(rawError: string, errorType: string | null, closedModel: ClosedModelFailure | null): string {
+  if (closedModel) {
+    if (closedModel.providerMessage !== undefined) return closedModel.providerMessage
+    const said = /\b said: /.exec(rawError)
+    return said ? rawError.slice(said.index + said[0].length).replace(badRequestLabelPattern, '$1').trim() : ''
+  }
+  if (errorType === 'model_bad_request') return rawError.replace(badRequestLabelPattern, '$1').trim()
+  return rawError
+}
+
 function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }

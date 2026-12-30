@@ -127,14 +127,20 @@ async fn a_step_on_a_closed_model_says_which_model_and_what_to_switch_to() {
     assert_eq!(failed.len(), 2, "{failed:?}");
     for event in &failed {
         assert_eq!(event["error_type"], "model_closed", "{event}");
+        // The provider's words alone, for the original message: OpenAI answered 404, which is no "bad request".
         assert_eq!(
             event["closed_model"],
-            json!({"provider": "openai", "model": "gpt-4o-mini", "closes": "2027-01-14", "replacement": "gpt-5.4-mini"})
+            json!({"provider": "openai", "model": "gpt-4o-mini", "closes": "2027-01-14", "replacement": "gpt-5.4-mini",
+                "providerMessage": "The model `gpt-4o-mini` does not exist or you do not have access to it."})
         );
         let error = event["error"].as_str().unwrap();
         assert!(error.starts_with("OpenAI shut down the model gpt-4o-mini on 14 January 2027"), "{error}");
         assert!(error.contains("switch its steps to gpt-5.4-mini"), "{error}");
-        assert!(error.contains("does not exist"), "the provider's words stay: {error}");
+        assert!(
+            error.ends_with("OpenAI said: The model `gpt-4o-mini` does not exist or you do not have access to it."),
+            "the provider's words stay, without graphrt's label: {error}"
+        );
+        assert!(!error.contains("bad request"), "{error}");
     }
     let stored = harness.db.get_run(&run.id).unwrap();
     assert_eq!(stored.error_type.as_deref(), Some("model_closed"));
@@ -373,6 +379,11 @@ async fn a_closed_backup_that_failed_is_named_and_a_closed_model_without_price_t
     let failed = failed_events(&harness.db, &run.id);
     assert!(failed.iter().all(|event| event["error_type"] == "model_closed"), "{failed:?}");
     assert_eq!(failed[0]["closed_model"]["model"], "gpt-4o-mini");
+    // Only what OpenAI said about the closed backup, not graphrt's account of the models it tried.
+    assert_eq!(
+        failed[0]["closed_model"]["providerMessage"],
+        "The model `gpt-4o-mini` does not exist or you do not have access to it."
+    );
 
     // A money limit and a closed model the app has no price for: graphrt stops before the call.
     let flow = answer_flow("gpt-4o-mini").replace(
@@ -387,6 +398,11 @@ async fn a_closed_backup_that_failed_is_named_and_a_closed_model_without_price_t
     let failed = failed_events(&harness.db, &run.id);
     assert_eq!(failed.last().unwrap()["error_type"], "model_closed", "{failed:?}");
     assert_eq!(failed.last().unwrap()["closed_model"]["replacement"], "claude-haiku-5-5");
+    // Anthropic was never asked: nothing is shown as its words, and the sentence does not say it said anything.
+    for event in &failed {
+        assert!(event["closed_model"].get("providerMessage").is_none(), "{event}");
+        assert!(!event["error"].as_str().unwrap().contains("said:"), "{event}");
+    }
 }
 
 #[tokio::test]

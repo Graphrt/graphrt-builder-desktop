@@ -156,7 +156,7 @@ export function summarizeSampleRun(run: Run, events: GraphrtEvent[]): RunSummary
     files: [],
     errorMessage: run.errorMessage,
     closedModel: [...events].reverse().find((event) => event.type === 'run_failed')?.closed_model ?? null,
-    budget: { tokensUsed: tally.usage.totalTokens, estimatedCostMicros: null, limit: sampleSpendingLimit(run.agentId), limitReached: false },
+    budget: { tokensUsed: tally.usage.totalTokens, estimatedCostMicros: null, pricedCostMicros: 0, unpricedModels: [], limit: sampleSpendingLimit(run.agentId), limitReached: false },
     budgetUnavailable: false,
   }
 }

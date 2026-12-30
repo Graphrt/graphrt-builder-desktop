@@ -117,7 +117,7 @@ export const modelClosing = defineMessages(
       `${model} adalah model bawaan kamu, dipakai oleh agent baru dan builder. Mulai tanggal itu model ini tidak bisa dipakai lagi. Ganti sekarang ke ${replacement}, model yang disarankan aplikasi.`,
     defaultAfter: (model, replacement) => `${model} masih tersimpan sebagai model bawaan kamu. Sampai kamu memilih model lain, builder memakai ${replacement} sebagai gantinya.`,
     defaultAnswered: (model, other) => `${model} adalah model bawaan kamu. Jawabannya datang dari ${other}, dengan harga model itu. Ganti ke ${other} supaya pengaturanmu sesuai dengan model yang menjawab.`,
-    builderUsesReplacement: (model, replacement) => `Build ini memakai ${replacement} karena ${model}, model bawaan kamu, sudah ditutup.`,
+    builderUsesReplacement: (model, replacement) => `Builder memakai ${replacement} karena ${model}, model bawaan kamu, sudah ditutup.`,
     pricesTitle: 'Harga per sejuta token (satu token kira-kira tiga perempat kata)',
     price: (model, input, output) => `${model} seharga ${input} untuk yang dibaca dan ${output} untuk yang ditulis`,
     priceUnknown: (model) => `Harga ${model} belum diketahui aplikasi`,
