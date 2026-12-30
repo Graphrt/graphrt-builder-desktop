@@ -123,6 +123,11 @@ describe('run result view', () => {
   it('describes runs without a headline by status', () => {
     expect(buildRunResultView(buildSummary({ status: 'paused', durationMs: null })).builderReply).toBe('The run is waiting for you')
     expect(buildRunResultView(buildSummary({ status: 'failed', errorMessage: 'boom', headline: 'ignored' })).builderReply).toBe('The run did not finish: boom')
+    // A model the provider does not know (OpenAI answers 404) is no "bad request".
+    const unknownModel = 'model_bad_request: bad request: The model `gpt-4o-mni` does not exist or you do not have access to it.'
+    expect(buildRunResultView(buildSummary({ status: 'failed', errorMessage: unknownModel })).builderReply).toBe(
+      'The run did not finish: The model `gpt-4o-mni` does not exist or you do not have access to it.',
+    )
     expect(buildRunResultView(buildSummary({})).activity).toBeNull()
     expect(buildRunResultView(buildSummary({})).hasNoOutputs).toBe(true)
     expect(buildRunResultView(buildSummary({})).table).toBeNull()

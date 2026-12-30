@@ -5,7 +5,7 @@ import { setLocale } from '@/i18n'
 import { buildRunNarration } from './runNarration'
 import { collectNodeTracks } from './runNodeTracks'
 import type { RunStepTemplate } from './runProgress'
-import { originalMessage } from './runErrorText'
+import { originalMessage, withoutBadRequestLabel } from './runErrorText'
 import { RunNarrationFeed } from './RunNarrationFeed'
 import { ErrorExplanation } from './StepDetails'
 
@@ -124,6 +124,10 @@ describe('the run story of a step whose model was shut down', () => {
     expect(originalMessage('iteration item 2 failed: bad request: Model Not Exist', 'model_bad_request', null)).toBe('iteration item 2 failed: Model Not Exist')
     // Other kinds keep their text as it is.
     expect(originalMessage('bad request: something', 'model_auth', null)).toBe('bad request: something')
+    // The run's own error carries graphrt's kind in front.
+    expect(withoutBadRequestLabel('model_bad_request: bad request: Model Not Exist')).toBe('Model Not Exist')
+    expect(withoutBadRequestLabel('model_auth: authentication failed: wrong key')).toBe('model_auth: authentication failed: wrong key')
+    expect(withoutBadRequestLabel('http: 400 bad request: nope')).toBe('http: 400 bad request: nope')
   })
 
   it('shows no "bad request" for a model the provider does not know', () => {

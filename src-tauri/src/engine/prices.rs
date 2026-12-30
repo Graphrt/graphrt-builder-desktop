@@ -2,9 +2,10 @@
 //! per run" can be given in money (graphrt counts cost in millionths of a dollar here).
 //!
 //! graphrt ships no price list (prices change too often), so the app keeps this short one.
-//! A model that is not listed costs nothing to graphrt's budget: graphrt then reports
-//! `price_missing` and only the token limit applies, which the run view says. To people its
-//! cost is unknown ([`is_paid_provider`]). Models on this computer (Ollama, local CLIs) cost nothing.
+//! A paid model that is not listed has no price: with a money limit graphrt stops the run
+//! with `price_missing` before that model is called (a token limit alone works), and the
+//! spending card says its cost is not known ([`is_paid_provider`]). Models on this computer
+//! (Ollama, local CLIs) cost nothing.
 
 use std::sync::{PoisonError, RwLock};
 

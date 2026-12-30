@@ -64,6 +64,20 @@ function describeKnownProblem(message: string, host: string | null): string | nu
 
 /** graphrt's labels in front of a provider's answer: the round or item of a loop or iteration, then "bad request". */
 const badRequestLabelPattern = /^((?:(?:iteration item|loop round) \d+ failed:\s*)*)bad request:\s*/i
+/** The kind graphrt puts in front of a run's own error ("model_bad_request: bad request: …"). */
+const badRequestKindPattern = /^model_bad_request:\s*/
+
+/**
+ * A refused model call in the provider's words: without graphrt's kind and its "bad request" label, which is wrong
+ * for an unknown model (OpenAI answers 404). Other errors are returned as they are.
+ *
+ * @example
+ * withoutBadRequestLabel('model_bad_request: bad request: The model `gpt-4o-mni` does not exist') // 'The model `gpt-4o-mni` does not exist'
+ */
+export function withoutBadRequestLabel(text: string): string {
+  if (!badRequestKindPattern.test(text) && !badRequestLabelPattern.test(text)) return text
+  return text.replace(badRequestKindPattern, '').replace(badRequestLabelPattern, '$1').trim()
+}
 
 /**
  * The text for the "Original message" box under an explained run error: the words of whoever answered, not the
@@ -85,7 +99,7 @@ export function originalMessage(rawError: string, errorType: string | null, clos
     const said = /\b said: /.exec(rawError)
     return said ? rawError.slice(said.index + said[0].length).replace(badRequestLabelPattern, '$1').trim() : ''
   }
-  if (errorType === 'model_bad_request') return rawError.replace(badRequestLabelPattern, '$1').trim()
+  if (errorType === 'model_bad_request') return withoutBadRequestLabel(rawError)
   return rawError
 }
 
