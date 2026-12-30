@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+## [0.4.16] - 2026-12-30
+
+On Ubuntu 26.04 "Restart to update" now opens graphrt again after the update is installed. The update to 0.4.16 itself still closes the window there when it starts from 0.4.15 or older, because the old version starts the new one: the update is installed, open graphrt once by hand, and later updates open it again by themselves. The D-Bus libraries the app uses on Linux are updated for two security advisories, and some texts about costs, error messages and Indonesian words are corrected.
+
 ### Security
 
 - **D-Bus libraries updated.** zbus and zvariant, which the app uses to talk to the desktop (notifications on Linux and the check for an already running copy), had two known flaws (RUSTSEC-2026-0740 and RUSTSEC-2026-0741, published 29 December 2026). The app now uses zbus 5.19.2 and 6.10.0 and zvariant 5.15.2, which fix them.
@@ -830,7 +834,8 @@ The first release of Graphrt Desktop, for Apple silicon Macs, signed with Develo
 - **Local crash reports, no telemetry**: scrubbed reports stay on this computer until you choose to share one. (#35)
 - **Windows and Linux support in the app** (wording, keychain, tray, keeping the computer awake). This release ships for Apple silicon Macs only; Linux builds start with 0.1.5. (#32)
 
-[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.15...HEAD
+[Unreleased]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.16...HEAD
+[0.4.16]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.15...v0.4.16
 [0.4.15]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.14...v0.4.15
 [0.4.14]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.13...v0.4.14
 [0.4.13]: https://github.com/Graphrt/graphrt-builder-desktop/compare/v0.4.12...v0.4.13
