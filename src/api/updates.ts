@@ -1,4 +1,4 @@
-import { callBackend, hasRealBackend, listenToBackend } from './client'
+import { callBackend, hasRealBackend, listenToBackend, toBackendError } from './client'
 import { listRuns } from './runs'
 import { sampleAppInfoBackend } from './sampleBackend/appInfo'
 import { getHost, hostCan, type HostUpdate } from '@/host'
@@ -7,7 +7,7 @@ import { messages } from '@/i18n'
 /**
  * Auto-update through the host's updater: in the desktop app `tauri-plugin-updater` (signed
  * bundles from the latest GitHub release, see `src-tauri/src/desktop/updater.rs`) and the
- * relaunch through `tauri-plugin-process` (`src/host/tauri.ts`). The update UI (`src/pages/updates`) talks only to this
+ * relaunch through the backend (`src/host/tauri.ts`, `src-tauri/src/desktop/relaunch.rs`). The update UI (`src/pages/updates`) talks only to this
  * module, so tests replace it with `vi.mock('@/api/updates')`.
  *
  * The browser preview and tests without a mock have no updater: {@link isUpdaterAvailable}
@@ -97,16 +97,32 @@ export async function downloadUpdate(onProgress: (progress: DownloadProgress) =>
 }
 
 /**
+ * The update is installed, but the new version did not open (the backend saw it end right
+ * after it started). This copy keeps running; the person opens graphrt again.
+ */
+export class UpdateInstalledNotReopenedError extends Error {
+  constructor(readonly reason: string) {
+    super(`The update is installed, but the new version did not open: ${reason}`)
+    this.name = 'UpdateInstalledNotReopenedError'
+  }
+}
+
+/**
  * Installs the downloaded update and starts the new version. On Windows the installer
  * closes graphrt and opens the new version itself.
  *
  * @throws Error - when nothing was downloaded or the install fails
+ * @throws UpdateInstalledNotReopenedError - when the update is installed but the new version did not open
  */
 export async function installUpdateAndRelaunch(): Promise<void> {
   const update = requireFoundUpdate()
   if (await getUpdateInstallBlocker()) throw new Error(messages().lib.moveToApplicationsBeforeUpdating)
   await update.install()
-  await getHost().updater.relaunch()
+  try {
+    await getHost().updater.relaunch()
+  } catch (relaunchError) {
+    throw new UpdateInstalledNotReopenedError(toBackendError(relaunchError).message)
+  }
 }
 
 /**

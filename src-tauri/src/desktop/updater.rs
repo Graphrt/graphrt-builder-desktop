@@ -2,15 +2,15 @@
 //!
 //! The frontend drives the whole flow through the plugins' JavaScript APIs
 //! (`src/api/updates.ts`): check, download, install, relaunch. This module
-//! registers the two plugins and adds what the webview cannot do on its own:
+//! registers the updater plugin and adds what the webview cannot do on its own:
 //!
 //! - `tauri-plugin-updater` reads `plugins.updater` in `tauri.conf.json`: the
 //!   `latest.json` endpoint on the latest GitHub release and the minisign
 //!   public key every downloaded bundle must be signed with. The release
 //!   workflow signs with `TAURI_SIGNING_PRIVATE_KEY` (CONTRIBUTING.md >
 //!   Releasing). An update whose signature does not verify is rejected.
-//! - `tauri-plugin-process` relaunches graphrt after the install (macOS and
-//!   Linux; on Windows the installer restarts the app itself).
+//! - [`crate::desktop::relaunch`] opens graphrt again after the install (the
+//!   `relaunch_after_update` command; on Windows the installer restarts the app itself).
 //! - [`spawn_check_ticks`]: a wake-up for the frontend's background check. The
 //!   window is usually hidden (closing it only hides it), and a hidden webview's
 //!   timers are throttled and stand still while the computer sleeps, so the
@@ -37,10 +37,10 @@ pub const UPDATE_CHECK_TICK_EVENT: &str = "app-update-check-tick";
 /// clock whether a check is due, so most ticks cost nothing.
 const CHECK_TICK_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
-/// Adds the updater and process plugins (desktop builds only).
+/// Adds the updater plugin (desktop builds only).
 pub fn register_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init());
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     builder
 }
 

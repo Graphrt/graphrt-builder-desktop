@@ -14,7 +14,8 @@
 //! - [`data_folder`]: where the data lives, and "Show in Finder / File Explorer".
 //! - [`ui_language`]: the UI language and the tray and notification strings.
 //! - [`onboarding_tour`]: whether the onboarding tour was completed or skipped.
-//! - [`updater`]: auto-update from GitHub Releases (signed bundles) and relaunch.
+//! - [`updater`]: auto-update from GitHub Releases (signed bundles).
+//! - [`relaunch`]: opening graphrt again once an update is installed.
 //!
 //! Run status changes reach this module through a small sink wrapper that
 //! [`crate::run`] chains around the Tauri sink: [`RunActivitySink`] (refreshes the tray
@@ -30,6 +31,8 @@ pub mod data_folder;
 pub mod keep_awake;
 pub mod notify;
 pub mod onboarding_tour;
+#[cfg(feature = "desktop")]
+pub mod relaunch;
 pub mod run_limits;
 #[cfg(feature = "desktop")]
 pub mod tray;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { subscribeToRunEvents } from '@/api/runs'
-import { countRunningRuns, installUpdateAndRelaunch } from '@/api/updates'
+import { countRunningRuns, installUpdateAndRelaunch, UpdateInstalledNotReopenedError } from '@/api/updates'
 import { describeError } from '@/lib/agentDisplay'
 import type { RestartState } from './updateContext'
 
@@ -39,7 +39,12 @@ export function useRestartFlow(idlePollIntervalMs: number): RestartFlowControls 
     try {
       await installUpdateAndRelaunch()
     } catch (installError) {
-      setRestartState({ kind: 'installFailed', message: describeError(installError) })
+      if (installError instanceof UpdateInstalledNotReopenedError) {
+        console.warn('The update is installed, but the new version did not open', installError.reason)
+        setRestartState({ kind: 'notReopened' })
+      } else {
+        setRestartState({ kind: 'installFailed', message: describeError(installError) })
+      }
     }
   }, [])
 

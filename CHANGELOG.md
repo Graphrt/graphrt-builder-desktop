@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Fixed
+
+- **"Restart to update" opens graphrt again on Ubuntu 26.04.** After the update was installed, the Linux AppImage closed and never opened again: the new copy was started with everything the old AppImage had set up for itself, and its start script (`/usr/bin/env bash`) then loaded the old copy's bundled libsystemd, which the newer `/usr/bin/env` of Ubuntu 26.04 cannot use (``version `LIBSYSTEMD_254' not found``). The new copy now starts with the computer's own environment, as every other program graphrt starts already does, with the same command line arguments, on X11 and Wayland. It waits until the old copy has quit before it takes over, so it does not hand its window to the copy that is closing. If the new copy stops right after it started, graphrt stays open and says that the update is installed and to quit graphrt and open it again, instead of leaving you with no window. Windows and macOS restart as before (macOS through LaunchServices), and so does a Linux install from the .deb or .rpm. **Updating to this version from 0.4.15 or older on Ubuntu 26.04 still ends with a closed window**, because the old version starts the new one: the update is installed, open graphrt again yourself. From this version on, updates open graphrt again by themselves.
+
 ## [0.4.15] - 2026-12-29
 
 OpenAI shuts down gpt-4o-mini, gpt-4o, gpt-4.1 and gpt-4.1-mini on 14 January 2027. gpt-4o-mini was the model the app picked for an OpenAI key, also for the builder. DeepSeek already retired deepseek-chat, the model the app picked for a DeepSeek key, on 24 July 2026.

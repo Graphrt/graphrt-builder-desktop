@@ -4,7 +4,7 @@ import type { Host, OpenDialogOptions } from './types'
 
 /**
  * The desktop window: the Rust backend through Tauri `invoke`, events and channels, plus the
- * Tauri plugins the frontend uses (dialog, updater, process). This is the only file that
+ * Tauri plugins the frontend uses (dialog, updater). This is the only file that
  * imports `@tauri-apps/*` (enforced by `src/host/__tests__/hostBoundary.test.ts`). Every
  * module is imported on first use, so the browser preview never loads them.
  */
@@ -107,9 +107,11 @@ export const tauriHost: Host = {
       const { check } = await import('@tauri-apps/plugin-updater')
       return check()
     },
+    // The backend opens the new version with the computer's own environment and quits
+    // (`src-tauri/src/desktop/relaunch.rs`); it answers only when the new version did not open.
     async relaunch() {
-      const { relaunch } = await import('@tauri-apps/plugin-process')
-      await relaunch()
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('relaunch_after_update')
     },
   },
   // The operating system shows the notifications (`SystemNotifier` in the backend).
