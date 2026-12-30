@@ -157,7 +157,7 @@ export const newAgent = defineMessages(
       good: { label: 'Hasil terbaik', hint: 'Claude menulis dan memperbaiki agent. Pakai ini untuk laporan dan deck.' },
       economy: { label: 'Lebih hemat', hint: 'Model Gemini yang lebih murah. Cocok untuk agent sederhana. Laporan mungkin perlu lebih banyak perbaikan.' },
     },
-    buildModeCost: (range) => `sekitar ${range} per build`,
+    buildModeCost: (range) => `sekitar ${range} per pembuatan agent`,
     advancedOptions: 'Opsi lanjutan',
     advancedOptionsHint: 'Jenis agent, model, tempat jalan',
     advancedKindTitle: 'Jenis agent',

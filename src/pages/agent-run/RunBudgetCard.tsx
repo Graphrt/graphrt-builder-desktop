@@ -3,16 +3,31 @@ import { joinClassNames } from '@/components/ui'
 import { useT } from '@/i18n'
 import { formatTokens, formatUsd } from '@/pages/agent-builder/abilities/abilitiesDisplay'
 
+type BudgetTexts = ReturnType<typeof useT>['abilities']['budget']
+
+/**
+ * The money line. A run on a model without a known price never shows a price: the part of the models with one is
+ * said to be a part, next to the models whose price is not known.
+ */
+function describeMoney(budget: RunBudget, t: BudgetTexts): string {
+  const { limit } = budget
+  if (budget.estimatedCostMicros !== null) {
+    return limit.maxCostMicros === null ? t.money(formatUsd(budget.estimatedCostMicros)) : t.moneyOfLimit(formatUsd(budget.estimatedCostMicros), formatUsd(limit.maxCostMicros))
+  }
+  // Older summaries have neither field.
+  const unpriced = budget.unpricedModels ?? []
+  const priced = budget.pricedCostMicros ?? 0
+  if (unpriced.length === 0) return t.moneyUnknown
+  const models = unpriced.join(', ')
+  if (priced === 0) return t.moneyUnknownFor(models)
+  return limit.maxCostMicros === null ? t.moneyPartly(formatUsd(priced), models) : t.moneyPartlyOfLimit(formatUsd(priced), formatUsd(limit.maxCostMicros), models)
+}
+
 /** The lines of the spending card: tokens, money, and whether the limit stopped the run. */
-export function describeRunBudget(budget: RunBudget, t: ReturnType<typeof useT>['abilities']['budget']): string[] {
+export function describeRunBudget(budget: RunBudget, t: BudgetTexts): string[] {
   const { limit } = budget
   const tokens = limit.maxTotalTokens === null ? t.tokens(formatTokens(budget.tokensUsed)) : t.tokensOfLimit(formatTokens(budget.tokensUsed), formatTokens(limit.maxTotalTokens))
-  const money =
-    budget.estimatedCostMicros === null
-      ? t.moneyUnknown
-      : limit.maxCostMicros === null
-        ? t.money(formatUsd(budget.estimatedCostMicros))
-        : t.moneyOfLimit(formatUsd(budget.estimatedCostMicros), formatUsd(limit.maxCostMicros))
+  const money = describeMoney(budget, t)
   const hasLimit = limit.maxCostMicros !== null || limit.maxTotalTokens !== null
   return [tokens, money, hasLimit ? null : t.noLimit].filter((line): line is string => line !== null)
 }

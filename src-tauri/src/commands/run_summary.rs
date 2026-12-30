@@ -10,7 +10,12 @@ use crate::state::AppState;
 /// Headline, items, counters, step and approval counts of one run.
 #[crate::host::command]
 pub fn get_run_summary(state: State<'_, AppState>, run_id: String) -> AppResult<RunSummary> {
-    run_summary::get_run_summary(&state.db, &run_id)
+    let mut summary = run_summary::get_run_summary(&state.db, &run_id)?;
+    // A replay gave back the recorded answers and called no AI model.
+    if state.recordings.replay_of(&run_id).is_some() {
+        summary.budget = summary.budget.map(crate::run_budget::RunBudget::for_a_replay);
+    }
+    Ok(summary)
 }
 
 /// Where the figures of a run's answer `text` come from (the facts a workflow collected and the

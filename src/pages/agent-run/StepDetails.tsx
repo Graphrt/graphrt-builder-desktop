@@ -3,7 +3,7 @@ import { ErrorHelpNotice } from '@/components/errors/ErrorHelpNotice'
 import type { ClosedModelFailure } from '@/lib/errorHelp'
 import { pluginNameFromNodeType } from '@/lib/errorHelp'
 import { buildFixStepPath } from './fixStepRequest'
-import { humanizeRunError } from './runErrorText'
+import { humanizeRunError, originalMessage } from './runErrorText'
 import type { RunStepView } from './runSteps'
 import { readFinalText, summarizeValues } from './stepValueSummary'
 import { AgentStepRunSummary } from './AgentStepRunSummary'
@@ -80,7 +80,7 @@ export function ErrorExplanation({ rawError, stepDetail, fixStepPath, errorType 
   )
   if (help) {
     return (
-      <ErrorHelpNotice help={help} headline={summary} detail={rawError} pluginName={pluginNameFromNodeType(nodeType)}>
+      <ErrorHelpNotice help={help} headline={summary} detail={originalMessage(rawError, errorType, closedModel)} pluginName={pluginNameFromNodeType(nodeType)}>
         {fixLink}
       </ErrorHelpNotice>
     )
@@ -201,7 +201,7 @@ export function StepDetails({ step, id, fixAgentId, agentId }: StepDetailsProps)
       {step.itemDescription && <span className="text-[13px] text-body">{step.itemDescription}</span>}
       {step.iteration?.currentNumber && (
         <span className="text-[13px] text-body">
-          {step.iteration.doneCount} {step.iteration.isLoop ? 'rounds' : 'items'} {messages().agentRun.done}
+          {step.iteration.doneCount} {messages().agentRun.iterationUnit(step.iteration.isLoop)} {messages().agentRun.done}
           {step.iteration.total !== null && messages().agentRun.ofTotal(step.iteration.total)}
         </span>
       )}

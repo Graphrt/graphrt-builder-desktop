@@ -1,4 +1,5 @@
 import { Button } from '@/components/ui'
+import { quitApp } from '@/api/updates'
 import { InstallBlockedNote } from './InstallBlockedNote'
 import { describeRunningRuns, type AppUpdateControls } from './updateContext'
 import { messages } from '@/i18n'
@@ -30,6 +31,24 @@ export function RestartControls({ updateControls, onLater }: RestartControlsProp
     )
   }
   switch (restartState.kind) {
+    case 'notReopened':
+      return (
+        <div className="flex flex-col gap-2">
+          <p role="alert" className="m-0 text-[13px] text-body">
+            {messages().misc.updateInstalledOpenGraphrtAgain}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" onClick={() => void quitApp().catch((quitError: unknown) => console.warn('Could not quit graphrt', quitError))}>
+              {messages().misc.quitGraphrt}
+            </Button>
+            {onLater && (
+              <Button size="sm" variant="ghost" onClick={onLater}>
+                {messages().misc.later}
+              </Button>
+            )}
+          </div>
+        </div>
+      )
     case 'installing':
       return (
         <p role="status" className="m-0 text-[13px] text-body">

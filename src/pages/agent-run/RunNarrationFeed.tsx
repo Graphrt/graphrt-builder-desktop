@@ -3,6 +3,7 @@ import { ErrorHelpNotice } from '@/components/errors/ErrorHelpNotice'
 import { joinClassNames } from '@/components/ui'
 import { explainClosedModel, explainErrorKind } from '@/lib/errorHelp'
 import type { NarrationLine, NarrationTone } from './runNarration'
+import { originalMessage } from './runErrorText'
 import { messages } from '@/i18n'
 
 const toneClassNames: Record<NarrationTone, string> = {
@@ -27,7 +28,7 @@ function NarrationText({ line, onOpenApproval }: { line: NarrationLine; onOpenAp
 /** Under a failure line: what to do next and the original message for a known kind, else the raw text folded. */
 function FailureDetails({ line, rawError }: { line: NarrationLine; rawError: string }) {
   const help = line.closedModel ? explainClosedModel(line.closedModel) : explainErrorKind(line.errorType)
-  if (help) return <ErrorHelpNotice help={help} detail={rawError} pluginName={line.pluginName} showsHeadline={false} className="max-w-[92%]" />
+  if (help) return <ErrorHelpNotice help={help} detail={originalMessage(rawError, line.errorType, line.closedModel ?? null)} pluginName={line.pluginName} showsHeadline={false} className="max-w-[92%]" />
   return (
     <details className="text-[12px] text-body">
       <summary className="cursor-pointer">{messages().agentRun.technicalDetails}</summary>

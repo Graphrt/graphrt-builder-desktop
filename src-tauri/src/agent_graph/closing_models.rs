@@ -375,6 +375,12 @@ pub struct ClosedModelFailure {
     /// The step is in this helper agent (its name): that agent has to be switched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub helper: Option<String>,
+    /// What the provider answered, in its own words: without graphrt's label of the kind of error ("bad request",
+    /// which an unknown model is not) and without the models it names when a step has backups. Empty when the
+    /// provider said nothing (the model has no price, and graphrt refused to call it): the screens show this, and
+    /// only this, as the original message.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub provider_message: String,
 }
 
 /// The listed model that made step `node_id` fail, when its vendor shut it down on or before `today`. Only the
@@ -420,6 +426,11 @@ pub fn closed_model_of_failure(
     let (provider, name) = failing;
     let closing = model_lifecycle::closing(&provider, &name, today)
         .filter(|closing| closing.closed && closing.answered_by.is_none())?;
+    let provider_message = match error_type {
+        "model_bad_request" => provider_words(error, &provider, &name).to_owned(),
+        // graphrt's own words: it did not call the model.
+        _ => String::new(),
+    };
     Some(ClosedModelFailure {
         provider,
         model: closing.model,
@@ -427,7 +438,61 @@ pub fn closed_model_of_failure(
         replacement: closing.replacement,
         workflow: None,
         helper: None,
+        provider_message,
     })
+}
+
+/// graphrt's labels in front of a provider's answer to a model call: the kind of error and, in a loop or an
+/// iteration, which round or item failed (`iteration item 2 failed: bad request: …`).
+const GRAPHRT_LABELS: [&str; 3] = ["bad request: ", "iteration item ", "loop round "];
+
+/// What `provider/model` answered, from graphrt's error text of the step: after graphrt's name of that model when a
+/// step with backups tried several (`bad request: after a/x (server error); openai/gpt-4o-mini: <answer>`), and
+/// without graphrt's labels ([`GRAPHRT_LABELS`]).
+pub fn provider_words<'a>(error: &'a str, provider: &str, model: &str) -> &'a str {
+    let named = format!("{provider}/{model}: ");
+    let mut words = named_at(error, &named).map_or(error, |position| &error[position + named.len()..]).trim();
+    loop {
+        let Some(label) = GRAPHRT_LABELS.iter().find(|label| words.starts_with(**label)) else {
+            return words;
+        };
+        words = if *label == "bad request: " {
+            &words[label.len()..]
+        } else {
+            // `iteration item <n> failed: ` / `loop round <n> failed: `
+            let rest = &words[label.len()..];
+            let digits = rest.chars().take_while(char::is_ascii_digit).count();
+            match rest[digits..].strip_prefix(" failed: ") {
+                Some(after) if digits > 0 => after,
+                _ => return words,
+            }
+        }
+        .trim_start();
+    }
+}
+
+/// A refused model call as people read it: without graphrt's kind (`model_bad_request: `, in front of a run's own
+/// error) and its "bad request" label, which is wrong for an unknown model (OpenAI answers 404). The round or item
+/// of a loop or iteration stays. Any other error is returned as it is. Same rule as `withoutBadRequestLabel` in
+/// `src/pages/agent-run/runErrorText.ts`.
+pub fn without_bad_request_label(error: &str) -> String {
+    let text = error.strip_prefix("model_bad_request: ").unwrap_or(error);
+    let mut kept = 0;
+    loop {
+        let rest = &text[kept..];
+        if let Some(after) = rest.strip_prefix("bad request: ") {
+            return format!("{}{}", &text[..kept], after.trim_start());
+        }
+        let Some(label) = ["iteration item ", "loop round "].into_iter().find(|label| rest.starts_with(label)) else {
+            return if kept == 0 && text.len() == error.len() { error.to_owned() } else { text.to_owned() };
+        };
+        let digits = rest[label.len()..].chars().take_while(char::is_ascii_digit).count();
+        let prefix = label.len() + digits + " failed: ".len();
+        if digits == 0 || !rest[label.len() + digits..].starts_with(" failed: ") {
+            return text.to_owned();
+        }
+        kept += prefix;
+    }
 }
 
 /// Where `named` (`provider/model: `) last starts a name in `error`: never in the middle of a longer provider name
@@ -457,8 +522,9 @@ fn vendor_name(provider: &str) -> &str {
 }
 
 /// The stored error of a step that failed on a closed model, in plain English (the screens show their own
-/// sentence in the person's language and keep this one under the technical details). `said`: the provider's words.
-pub fn closed_model_message(failure: &ClosedModelFailure, said: &str) -> String {
+/// sentence in the person's language and keep this one under the technical details), ending with what the provider
+/// said when it said something ([`ClosedModelFailure::provider_message`]).
+pub fn closed_model_message(failure: &ClosedModelFailure) -> String {
     let next = match (&failure.workflow, &failure.helper) {
         (Some(workflow), _) => format!(
             "Change the model to {} in the file of the project workflow {workflow}: the one-click switch does not \
@@ -468,12 +534,17 @@ pub fn closed_model_message(failure: &ClosedModelFailure, said: &str) -> String 
         (None, Some(helper)) => format!("Open the agent {helper} and switch its steps to {}.", failure.replacement),
         (None, None) => format!("Open the agent and switch its steps to {}.", failure.replacement),
     };
-    format!(
-        "{vendor} shut down the model {model} on {date}, so this step can no longer run. {next} {vendor} said: {said}",
-        vendor = vendor_name(&failure.provider),
+    let vendor = vendor_name(&failure.provider);
+    let message = format!(
+        "{vendor} shut down the model {model} on {date}, so this step can no longer run. {next}",
         model = failure.model,
         date = failure.closes.format("%-d %B %Y"),
-    )
+    );
+    if failure.provider_message.is_empty() {
+        message
+    } else {
+        format!("{message} {vendor} said: {}", failure.provider_message)
+    }
 }
 
 #[cfg(test)]

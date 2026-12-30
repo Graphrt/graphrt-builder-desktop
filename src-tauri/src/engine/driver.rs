@@ -198,7 +198,7 @@ impl RunDriver {
                     state.closed_failure = failure.clone();
                 }
                 let failure = failure?;
-                *error = closing_models::closed_model_message(&failure, error);
+                *error = closing_models::closed_model_message(&failure);
                 *error_type = closing_models::CLOSED_MODEL_ERROR_TYPE.to_owned();
                 Some(failure)
             }
@@ -211,7 +211,7 @@ impl RunDriver {
                 if error_type == "model_bad_request" || error_type == "price_missing" =>
             {
                 let failure = state.closed_failure.clone()?;
-                *error = closing_models::closed_model_message(&failure, error);
+                *error = closing_models::closed_model_message(&failure);
                 *error_type = closing_models::CLOSED_MODEL_ERROR_TYPE.to_owned();
                 Some(failure)
             }

@@ -20,6 +20,15 @@ const XDG_SESSION_TYPE: &str = "XDG_SESSION_TYPE";
 /// Backend forced for the AppImage on Wayland.
 const FALLBACK_GDK_BACKEND: &str = "x11";
 
+/// Whether [`apply_appimage_wayland_workaround`] set `GDK_BACKEND` (so it is not the
+/// person's choice, and a new copy started after an update decides again by itself).
+static GDK_BACKEND_SET_HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True when graphrt set `GDK_BACKEND` itself at start-up.
+pub fn gdk_backend_set_by_graphrt() -> bool {
+    GDK_BACKEND_SET_HERE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Returns the `GDK_BACKEND` value to set, or `None` to leave the environment alone.
 ///
 /// Pure: `lookup` returns the value of an environment variable, or `None` when it is
@@ -62,6 +71,7 @@ pub fn apply_appimage_wayland_workaround() {
         // 2024 (this crate is edition 2021). This runs as the first statement of `main`,
         // while the process is still single-threaded and before GTK reads its environment.
         std::env::set_var(GDK_BACKEND, backend);
+        GDK_BACKEND_SET_HERE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 

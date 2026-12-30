@@ -9,12 +9,14 @@ import { routePaths } from '@/routes'
 import { AppUpdateProvider } from './AppUpdateProvider'
 import { calculateDownloadPercent, describeRunningRuns } from './updateContext'
 
-vi.mock('@/api/updates', () => ({
+vi.mock('@/api/updates', async (importOriginal) => ({
+  UpdateInstalledNotReopenedError: (await importOriginal<typeof import('@/api/updates')>()).UpdateInstalledNotReopenedError,
   isUpdaterAvailable: vi.fn(),
   getCurrentVersion: vi.fn(),
   checkForUpdate: vi.fn(),
   downloadUpdate: vi.fn(),
   installUpdateAndRelaunch: vi.fn(),
+  quitApp: vi.fn(),
   countRunningRuns: vi.fn(),
   getUpdateInstallBlocker: vi.fn(),
   notifyAppUpdate: vi.fn(),
@@ -87,6 +89,7 @@ beforeEach(() => {
   mockedUpdates.checkForUpdate.mockResolvedValue(null)
   mockedUpdates.downloadUpdate.mockResolvedValue(undefined)
   mockedUpdates.installUpdateAndRelaunch.mockResolvedValue(undefined)
+  mockedUpdates.quitApp.mockResolvedValue(undefined)
   mockedUpdates.countRunningRuns.mockResolvedValue(0)
 })
 
@@ -198,6 +201,23 @@ describe('Update ready banner', () => {
     fireEvent.click(within(banner).getByRole('button', { name: 'Restart to update' }))
     expect(await within(banner).findByRole('alert')).toHaveTextContent('Could not install the update: disk full')
     expect(within(banner).getByRole('button', { name: 'Restart to update' })).toBeInTheDocument()
+  })
+
+  it('says the update is installed when the new version did not open, and offers no restart', async () => {
+    mockedUpdates.installUpdateAndRelaunch.mockRejectedValue(new updatesApi.UpdateInstalledNotReopenedError('the new version ended right after it started'))
+    renderApp(routePaths.home)
+    const banner = await screen.findByRole('region', { name: 'Update ready' })
+    fireEvent.click(within(banner).getByRole('button', { name: 'Restart to update' }))
+    expect(await within(banner).findByRole('alert')).toHaveTextContent(
+      'The update is installed, but graphrt could not open the new version by itself. Quit graphrt and open it again.',
+    )
+    expect(within(banner).queryByRole('button', { name: 'Restart to update' })).not.toBeInTheDocument()
+    expect(within(banner).queryByText(/Could not install/)).not.toBeInTheDocument()
+    // Without a tray icon the window is the only place to quit.
+    fireEvent.click(within(banner).getByRole('button', { name: 'Quit graphrt' }))
+    await waitFor(() => expect(mockedUpdates.quitApp).toHaveBeenCalledTimes(1))
+    fireEvent.click(within(banner).getByRole('button', { name: 'Later' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Update ready' })).not.toBeInTheDocument())
   })
 
   it('remembers "Later" for that version after the app restarts, and shows a newer version again', async () => {

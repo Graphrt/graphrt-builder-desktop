@@ -386,7 +386,8 @@ async fn a_step_on_a_retired_name_says_deepseek_shut_it_down_whatever_status_dee
             assert_eq!(event["error_type"], "model_closed", "{status}: {event}");
             assert_eq!(
                 event["closed_model"],
-                json!({"provider": "deepseek", "model": "deepseek-chat", "closes": "2026-07-24", "replacement": "deepseek-flash"})
+                json!({"provider": "deepseek", "model": "deepseek-chat", "closes": "2026-07-24", "replacement": "deepseek-flash",
+                    "providerMessage": "Model Not Exist"})
             );
             let error = event["error"].as_str().unwrap();
             assert!(error.starts_with("DeepSeek shut down the model deepseek-chat on 24 July 2026"), "{error}");

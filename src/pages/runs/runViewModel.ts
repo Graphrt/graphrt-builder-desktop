@@ -3,7 +3,7 @@ import type { Run, RunEventRecord, RunFilter, RunStatus as BackendRunStatus, Run
 import type { RunRecord, RunStatus as RunsScreenStatus, RunStep } from '@/pages/runs/runRecordTypes'
 import { agentPath, routePaths, runReviewPath } from '@/routes'
 import { readRunAnswer } from '@/pages/agent-run/runAnswer'
-import { humanizeRunError } from '@/pages/agent-run/runErrorText'
+import { humanizeRunError, withoutBadRequestLabel } from '@/pages/agent-run/runErrorText'
 import { readPauseDeadline, readPauseQuestion } from '@/pages/agent-run/runPauseQuestion'
 import { buildRunStepViews } from '@/pages/agent-run/runSteps'
 import { describePartial, formatAiCost, formatClockTime, formatRunDay, formatRunDuration } from '@/pages/agent-run/runResultSummary'
@@ -110,7 +110,7 @@ function buildFollowUp(run: Run): RunRecord['followUp'] {
 export function describeRunResult(run: Run): Pick<RunRecord, 'result' | 'resultTitle'> {
   const summary = readOutputText(run, 'summary')
   if (summary) return { result: summary, resultTitle: summary }
-  if (run.status === 'failed' && run.errorMessage) return { result: humanizeRunError(run.errorMessage, null, run.errorType).summary, resultTitle: run.errorMessage }
+  if (run.status === 'failed' && run.errorMessage) return { result: humanizeRunError(run.errorMessage, null, run.errorType).summary, resultTitle: withoutBadRequestLabel(run.errorMessage) }
   const question = run.status === 'paused' ? readPauseQuestion(run) : null
   const deadline = run.status === 'paused' ? readPauseDeadline(run, Date.now()) : null
   if (question) return { result: deadline ? `${question} · ${deadline}` : question, resultTitle: question }
@@ -143,7 +143,7 @@ export function toRunRecord(run: Run, agentName: string, now: Date = new Date(),
     timing: buildTiming(run, now),
     steps: [],
     // What the agent answered, in full; else why it failed, what it asks, or the Result column's words.
-    output: readRunAnswer(run.outputs) ?? run.errorMessage ?? readPauseQuestion(run) ?? result,
+    output: readRunAnswer(run.outputs) ?? (run.errorMessage ? withoutBadRequestLabel(run.errorMessage) : null) ?? readPauseQuestion(run) ?? result,
     canRate: ratedStatuses.has(run.status),
     rawLog: [],
     followUp: buildFollowUp(run),

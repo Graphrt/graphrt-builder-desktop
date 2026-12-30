@@ -28,7 +28,16 @@ agents, runs, recordings, documents and keys are stored there by Graphrt. On thi
 - **Updates, downloads and sign in**: the app asks `github.com` for a new version at
   least every four hours while it is open. It downloads plugins from the addresses the
   plugin catalog names, the plugin runtime from `nodejs.org` and the tools for **Put it
-  online** from `github.com`. The Graphrt sign in goes to `collab.graphrt.com`. With
+  online** from `github.com`. It downloads the plugin catalog from `plugins.graphrt.com`
+  (from `github.com` when that cannot be reached) each time the app opens, also when no
+  plugin is installed. With **Settings > Updates > Automatically update plugins** on, as it
+  is by default, it downloads the catalog again about a minute after the start and then
+  every 6 hours, and installs newer versions of your plugins by itself, except community
+  plugins and versions that ask for new permissions. Turning the switch off stops these
+  checks and installs, not the download when the app opens. When a plugin needs a browser,
+  the app downloads Chromium after you agree. With Phone access on (off by default) and
+  notifications turned on in the phone page, notifications go encrypted through the push
+  service of the phone's browser. The Graphrt sign in goes to `collab.graphrt.com`. With
   Graphrt Credit connected, the app asks `api.graphrt.com` for the balance every 30
   minutes while it is open, when Connections or the New agent screen opens, and often
   for a few minutes after you start a top up. These requests carry no text from your agents.
@@ -89,7 +98,8 @@ marketplace**. Then none of your text is sent to this service, and the builder m
 your words against the plugins on this computer and the saved catalog, which finds fewer
 plugins and copes less well with everyday Indonesian. It does the same when the service
 cannot be reached. The plugin catalog itself is still downloaded from
-`plugins.graphrt.com` when the builder works. That request carries no text from you.
+`plugins.graphrt.com`, when the app opens, when the builder needs it and for the automatic
+plugin updates. That request carries no text from you.
 Graphrt Studio has no switch for this in the app.
 
 Older versions sent more. Versions 0.3.4 to 0.4.13 also sent the saved description of the
@@ -239,5 +249,5 @@ report: it opens one of these and you send the report yourself.
 The link is built and checked in the app's Rust side: only the report form and the
 support address can be opened, and each value must have the shape the form expects. No
 agent content, prompts, file names, user names, folders, keys, emails, team names or
-error messages go in it. Graphrt Studio opens the same form as Studio, with only the
-screen.
+error messages go in it. Hosted Graphrt Studio gets this button when its server is
+updated. There the form opens as Studio, with only the screen.

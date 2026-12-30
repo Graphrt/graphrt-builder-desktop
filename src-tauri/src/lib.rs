@@ -339,6 +339,8 @@ macro_rules! for_each_command {
             commands::notifications::send_test_notification,
             commands::app_update::notify_app_update,
             commands::app_update::get_update_install_blocker,
+            commands::app_update::relaunch_after_update,
+            commands::app_update::quit_app,
             commands::app_update::open_release_notes_link,
             commands::app_settings::update_app_settings,
             commands::app_settings::export_agents,

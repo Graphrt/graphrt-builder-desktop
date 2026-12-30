@@ -35,6 +35,7 @@ import { toRunStepTemplate, useAgentFlowSummary } from '@/pages/agent-run/useRun
 import { toError } from '@/lib/errors'
 import { messages } from '@/i18n'
 import { explainClosedModel } from '@/lib/errorHelp'
+import { withoutBadRequestLabel } from '@/pages/agent-run/runErrorText'
 
 function RunStatusPill({ run }: { run: Run | null }) {
   if (run?.status === 'paused') return <StatusPill tone="amber" size="title">{messages().agentRun.waitingForYou2}</StatusPill>
@@ -147,7 +148,8 @@ function TestRunScreen({ agentId, agent, runId, flowSummary }: TestRunScreenProp
   // The stored sentence of a closed model is English: the card says it in the person's language.
   const closedModel = run?.errorType === 'model_closed' ? steps.find((step) => step.closedModel)?.closedModel : null
   const closedHelp = closedModel ? explainClosedModel(closedModel) : null
-  const failureMessage = closedHelp ? `${closedHelp.headline}. ${closedHelp.nextStep}` : (run?.errorMessage ?? undefined)
+  const runError = run?.errorMessage ? withoutBadRequestLabel(run.errorMessage) : undefined
+  const failureMessage = closedHelp ? `${closedHelp.headline}. ${closedHelp.nextStep}` : runError
   const agentNames = useAgentNames()
   // The lookup falls back to the id itself: an id is no name to show.
   const nameOfHelper = (helperId: string) => (agentNames(helperId) === helperId ? null : agentNames(helperId))

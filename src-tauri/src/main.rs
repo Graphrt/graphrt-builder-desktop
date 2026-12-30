@@ -6,6 +6,9 @@ fn main() {
     // single-threaded and before GTK initialises.
     #[cfg(target_os = "linux")]
     graphrt_lib::linux_display::apply_appimage_wayland_workaround();
+    // Also before any thread: started by an older copy after an update, wait until it has
+    // quit, so this copy becomes the single instance (desktop::relaunch).
+    graphrt_lib::desktop::relaunch::wait_for_previous_copy();
 
     graphrt_lib::run();
 }

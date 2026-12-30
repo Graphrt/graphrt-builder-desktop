@@ -27,6 +27,8 @@ export type RestartState =
   | { kind: 'waitingForIdle' }
   | { kind: 'installing' }
   | { kind: 'installFailed'; message: string }
+  /** Installed, but the new version did not open by itself: the person opens graphrt again. */
+  | { kind: 'notReopened' }
 
 /** What screens can see and do about updates (from `AppUpdateProvider`). */
 export interface AppUpdateControls {

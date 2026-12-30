@@ -12,12 +12,12 @@ export const buildSpend = defineMessages(
     answering: 'Sending your answer…',
   },
   {
-    spentOfLimit: (spent, limit) => `Biaya build sejauh ini sekitar ${spent} dari ${limit}`,
-    askTitle: 'Tambah biaya untuk build ini?',
+    spentOfLimit: (spent, limit) => `Biaya pembuatan agent sejauh ini sekitar ${spent} dari ${limit}`,
+    askTitle: 'Tambah biaya untuk pembuatan agent ini?',
     askBody: (above, upto) =>
-      `Mengecek hasil terhadap permintaan Anda dan memperbaikinya akan membuat biaya build ini lebih dari ${above}. Lanjutkan, paling banyak ${upto}?`,
+      `Mengecek hasil terhadap permintaan kamu dan memperbaikinya akan membuat biaya pembuatan agent ini lebih dari ${above}. Lanjutkan, paling banyak ${upto}?`,
     goOn: 'Lanjutkan',
     stopHere: 'Berhenti di sini',
-    answering: 'Mengirim jawaban Anda…',
+    answering: 'Mengirim jawaban kamu…',
   },
 )

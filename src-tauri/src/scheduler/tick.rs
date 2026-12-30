@@ -11,6 +11,8 @@
 //! every tick. Ticks are additionally serialized by a process-wide lock, so a
 //! wake-up tick racing the periodic tick cannot start the same trigger twice.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use chrono::{DateTime, Duration, Utc};
 use futures::future::BoxFuture;
 use tokio::sync::Mutex;
@@ -28,6 +30,24 @@ const MISSED_AFTER_TICKS: i64 = 2;
 
 /// Serializes ticks so two of them never evaluate the same trigger at once.
 static TICK_LOCK: Mutex<()> = Mutex::const_new(());
+
+/// Set while this copy starts its new version after an update and watches it for a few
+/// seconds before it quits ([`hold_for_relaunch`]): no tick starts a run then, because a
+/// run started in those seconds would be cut off when this copy quits. In memory only, so
+/// the new copy never sees it; its own first tick runs what fell due meanwhile.
+static HELD_FOR_RELAUNCH: AtomicBool = AtomicBool::new(false);
+
+/// Stops scheduled runs from starting until [`release_relaunch_hold`], and waits for a
+/// tick that is running now to finish (the flag is read under the tick lock).
+pub async fn hold_for_relaunch() {
+    HELD_FOR_RELAUNCH.store(true, Ordering::SeqCst);
+    drop(TICK_LOCK.lock().await);
+}
+
+/// Lets scheduled runs start again (the new version did not open, so this copy stays).
+pub fn release_relaunch_hold() {
+    HELD_FOR_RELAUNCH.store(false, Ordering::SeqCst);
+}
 
 /// Starts a scheduled run for an agent. Implemented by [`RunManager`]; tests use a fake.
 pub trait ScheduledRunStarter: Send + Sync {
@@ -117,6 +137,15 @@ pub async fn run_due_triggers(
     now: DateTime<Utc>,
 ) -> AppResult<TickReport> {
     let _tick_guard = TICK_LOCK.lock().await;
+    tick_locked(db, starter, now).await
+}
+
+/// [`run_due_triggers`] with the tick lock held.
+async fn tick_locked(db: &Database, starter: &dyn ScheduledRunStarter, now: DateTime<Utc>) -> AppResult<TickReport> {
+    // Graphrt is quitting into its new version: nothing may start now (see `HELD_FOR_RELAUNCH`).
+    if HELD_FOR_RELAUNCH.load(Ordering::SeqCst) {
+        return Ok(TickReport::default());
+    }
     // "Pause all agents": skip the whole tick. Triggers due meanwhile are late
     // once the pause ends, so their missed-run policy applies (see `pause`).
     if super::pause::paused_until(db, now)?.is_some() {
@@ -451,6 +480,25 @@ mod tests {
         assert_eq!(report.planned, vec![trigger.id.clone()]);
         assert_eq!(starter.start_count(), 0);
         assert_eq!(stored_next_fire(&database, &trigger.id).as_deref(), Some("2026-11-20T02:00:00+00:00"));
+    }
+
+    #[tokio::test]
+    async fn nothing_starts_while_graphrt_quits_into_its_new_version() {
+        let (database, trigger) = database_with_trigger(MissedRunPolicy::RunOnce, Some(scheduled_fire_time()));
+        let starter = FakeRunStarter::default();
+        let due = scheduled_fire_time() + Duration::seconds(5);
+        // The tick lock keeps the other tests' ticks out while the process-wide hold is set.
+        let _tick_guard = TICK_LOCK.lock().await;
+        HELD_FOR_RELAUNCH.store(true, Ordering::SeqCst);
+        let held = tick_locked(&database, &starter, due).await;
+        release_relaunch_hold();
+        assert!(held.unwrap().is_empty());
+        assert_eq!(starter.start_count(), 0);
+        assert_eq!(stored_next_fire(&database, &trigger.id), Some(format_fire_time(scheduled_fire_time())));
+        // The new version did not open, so this copy goes on: the trigger fires.
+        let report = tick_locked(&database, &starter, due).await.unwrap();
+        assert_eq!(report.started, vec![trigger.id.clone()]);
+        assert_eq!(starter.start_count(), 1);
     }
 
     #[tokio::test]

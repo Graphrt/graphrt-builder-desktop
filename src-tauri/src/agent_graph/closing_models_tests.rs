@@ -227,11 +227,16 @@ fn only_the_model_that_failed_is_named() {
     let failure =
         closed_model_of_failure(HELPERS_CLOSED, "reply", "model_bad_request", backup, after).expect("the backup");
     assert_eq!((failure.model.as_str(), failure.replacement.as_str()), ("gpt-4o-mini", "gpt-5.4-mini"));
+    assert_eq!(failure.provider_message, "The model `gpt-4o-mini` does not exist");
     assert_eq!(closed_model_of_failure(HELPERS_CLOSED, "reply", "model_bad_request", backup, day("2027-01-13")), None);
     // Its own closed model, with a money limit: graphrt stops before the call because the model has no price.
     let own = HELPERS_CLOSED.replace("name: claude-haiku-5-5", "name: claude-sonnet-4-5");
-    let failure = closed_model_of_failure(&own, "reply", "price_missing", "the run has a cost budget and ...", after);
-    assert_eq!(failure.map(|failure| failure.model), Some("claude-sonnet-4-5".to_owned()));
+    let failure = closed_model_of_failure(&own, "reply", "price_missing", "the run has a cost budget and ...", after)
+        .expect("the closed model");
+    assert_eq!(failure.model, "claude-sonnet-4-5");
+    // graphrt's words, not Anthropic's: Anthropic was never asked.
+    assert_eq!(failure.provider_message, "");
+    assert!(!closed_model_message(&failure).contains("said"), "{}", closed_model_message(&failure));
     assert_eq!(
         closed_model_of_failure(&own, "reply", "model_bad_request", refused, after).map(|f| f.model),
         Some("claude-sonnet-4-5".to_owned())
@@ -386,4 +391,65 @@ fn a_deepseek_chat_backup_of_a_tool_step_is_not_said_to_think() {
     let replaced = replace_closing_models(flow, day("2026-12-29")).unwrap().expect("listed");
     let fixes: Vec<(&ModelPlace, &Fix)> = replaced.changes.iter().map(|change| (&change.place, &change.fix)).collect();
     assert_eq!(fixes, [(&ModelPlace::Backup, &Fix::TurnThinkingOff { tools: true })]);
+}
+
+/// What the provider said, without graphrt's labels: "bad request" (an unknown model is no bad request), the round
+/// or item of a loop or iteration, and the models a step with backups tried before.
+#[test]
+fn the_provider_words_lose_graphrts_labels() {
+    let answer = "The model `gpt-4o-mini` does not exist or you do not have access to it.";
+    let words = |error: &str| provider_words(error, "openai", "gpt-4o-mini").to_owned();
+    assert_eq!(words(&format!("bad request: {answer}")), answer);
+    assert_eq!(words(&format!("bad request: openai/gpt-4o-mini: {answer}")), answer);
+    assert_eq!(
+        words(&format!(
+            "bad request: after anthropic/claude-haiku-5-5 (server error 529); openai/gpt-4o-mini: {answer}"
+        )),
+        answer
+    );
+    assert_eq!(words(&format!("iteration item 3 failed: bad request: {answer}")), answer);
+    assert_eq!(words(&format!("loop round 12 failed: bad request: {answer}")), answer);
+    assert_eq!(words("Model Not Exist"), "Model Not Exist");
+    // Only labels at the start, and only whole ones.
+    assert_eq!(words("iteration item x failed: no"), "iteration item x failed: no");
+    assert_eq!(words("The request was a bad request: no"), "The request was a bad request: no");
+}
+
+#[test]
+fn the_sentence_quotes_the_provider_without_the_bad_request_label() {
+    let failure = ClosedModelFailure {
+        provider: "openai".into(),
+        model: "gpt-4o-mini".into(),
+        closes: day("2027-01-14"),
+        replacement: "gpt-5.4-mini".into(),
+        workflow: None,
+        helper: None,
+        provider_message: "The model `gpt-4o-mini` does not exist".into(),
+    };
+    assert_eq!(
+        closed_model_message(&failure),
+        "OpenAI shut down the model gpt-4o-mini on 14 January 2027, so this step can no longer run. Open the agent and \
+         switch its steps to gpt-5.4-mini. OpenAI said: The model `gpt-4o-mini` does not exist"
+    );
+}
+
+/// The run's own error and an item's error lose graphrt's kind and "bad request" label; other errors stay.
+#[test]
+fn people_never_read_bad_request_for_an_unknown_model() {
+    let answer = "The model `gpt-4o-mni` does not exist";
+    assert_eq!(without_bad_request_label(&format!("model_bad_request: bad request: {answer}")), answer);
+    assert_eq!(without_bad_request_label(&format!("bad request: {answer}")), answer);
+    assert_eq!(
+        without_bad_request_label(&format!("iteration item 2 failed: bad request: {answer}")),
+        format!("iteration item 2 failed: {answer}")
+    );
+    assert_eq!(
+        without_bad_request_label("model_auth: authentication failed: wrong key"),
+        "model_auth: authentication failed: wrong key"
+    );
+    assert_eq!(without_bad_request_label("http: 400 bad request: nope"), "http: 400 bad request: nope");
+    assert_eq!(
+        without_bad_request_label("iteration item x failed: bad request: y"),
+        "iteration item x failed: bad request: y"
+    );
 }

@@ -483,12 +483,12 @@ describe('NewAgentPage when the default model is being shut down', () => {
   beforeEach(() => resetSampleCredentials())
   afterEach(() => localStorage.removeItem('graphrt.sample.today'))
 
-  it('shows the note, and the note and the model picker always show the same default', async () => {
+  it('shows the note, the picker shows the model really used, and only the switch changes the saved default', async () => {
     localStorage.setItem('graphrt.sample.today', '2027-01-20')
     renderNewAgentPage()
     expect(await screen.findByText('This build uses gpt-5.4-mini because gpt-4o-mini, your default model, was shut down.')).toBeInTheDocument()
-    const picker = await screen.findByRole('combobox', { name: 'Model for new agents' })
-    expect(picker).toHaveTextContent('gpt-4o-mini')
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('gpt-5.4-mini'))
+    expect(await sampleCredentialsBackend.getDefaultModel()).toEqual({ provider: 'openai', name: 'gpt-4o-mini' })
     fireEvent.click(screen.getByRole('button', { name: 'Switch to gpt-5.4-mini' }))
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Model for new agents' })).toHaveTextContent('gpt-5.4-mini'))
     await waitFor(() => expect(screen.queryByText(/your default model, was shut down/)).not.toBeInTheDocument())

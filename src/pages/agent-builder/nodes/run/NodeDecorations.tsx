@@ -3,6 +3,7 @@ import type { GraphProblem } from '@/api/agentGraphTypes'
 import { joinClassNames } from '@/components/ui'
 import { describeDeadline } from '@/pages/agent-run/approvalDisplay'
 import { LiveBrowserView } from '@/pages/agent-run/LiveBrowserView'
+import { withoutBadRequestLabel } from '@/pages/agent-run/runErrorText'
 import { formatDurationMs, formatElapsedClock } from '@/pages/agent-run/runProgress'
 import { describeProblemLabel } from '../problems/problemDisplay'
 import { useCanvasNow } from './CanvasClock'
@@ -133,7 +134,7 @@ function ApprovalDeadline({ approval }: { approval: NonNullable<NodeRunView['app
 
 function RunDetailLines({ view, onReview }: { view: NodeRunView; onReview?: (nodeId: string) => void }) {
   const lines: ReactNode[] = []
-  if (view.errorMessage && view.status !== 'done') lines.push(<span key="error" className="text-danger">{view.errorMessage}</span>)
+  if (view.errorMessage && view.status !== 'done') lines.push(<span key="error" className="text-danger">{withoutBadRequestLabel(view.errorMessage)}</span>)
   if (view.attempt > 1 || (view.maxAttempts > 1 && ['failed', 'error-path'].includes(view.status))) {
     lines.push(<span key="attempt" className="font-medium text-ink-2">{messages().nodes.attempt}{' '}{view.attempt} {messages().nodes.of}{' '}{view.maxAttempts}</span>)
   }

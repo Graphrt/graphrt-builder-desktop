@@ -1,5 +1,6 @@
 import { getHost } from '@/host'
 import { explainClosedModel, readClosedModel } from '@/lib/errorHelp'
+import { withoutBadRequestLabel } from './runErrorText'
 import type { PartialFailure, RunSummary } from '@/api/runSummaryTypes'
 import type { RunResultStat } from '@/pages/agent-run/testRunTypes'
 import type { StatusPillTone } from './StatusPill'
@@ -196,13 +197,13 @@ export function describePartial(summary: Pick<RunSummary, 'status' | 'partial'>)
 function describeOne(failure: PartialFailure): string {
   const t = messages().agentRun
   const describe = failure.handled ? t.partialHandledLine : t.partialFailureLine
-  return describe(failure.failed, failure.total, failure.title || failure.stepId, failure.firstError)
+  return describe(failure.failed, failure.total, failure.title || failure.stepId, withoutBadRequestLabel(failure.firstError))
 }
 
 /** Why a run failed: for a model its vendor shut down, which one and what to switch to in the app's language. */
 function describeFailure(summary: RunSummary): string | null {
   const closedModel = readClosedModel(summary.closedModel)
-  if (!closedModel) return summary.errorMessage ?? null
+  if (!closedModel) return summary.errorMessage ? withoutBadRequestLabel(summary.errorMessage) : null
   const help = explainClosedModel(closedModel)
   return `${help.headline}. ${help.nextStep}`
 }
