@@ -58,8 +58,12 @@ The token decides, and the router checks it (`GET /v1/me` of collab for a person
 `x-graphrt-task: extract` for a structured (JSON) answer, none otherwise, and `x-graphrt-confirm` (below).
 Tool calls are served in full (tools, `tool_choice`, `parallel_tool_calls`, `role: tool`, streamed calls), so
 agents and the builder can run on credit. A Gemini call id `gm_<uuid>.<signature>` carries the signature the
-next turn needs: it is returned unchanged (graphrt-llm does). Images are still refused (400
-`unsupported_content`).
+next turn needs: it is returned unchanged (graphrt-llm does). Pictures in user messages are accepted
+as `image_url` parts since 8 December 2026: PNG, JPEG, GIF or WebP, at most 5 MiB each, 10 per request
+and 8 MiB for the whole request (see `docs/images.md` of Graphrt/graphrt-router). Any other content
+part, or a picture outside a user message, answers 400 `unsupported_content`. The builder chat still
+refuses a picture when its model is `graphrt-auto`, because `chat_files::model_sees_pictures` goes by
+the model's name.
 
 ### Errors
 
