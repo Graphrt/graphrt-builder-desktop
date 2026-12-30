@@ -33,7 +33,7 @@ use tokio::sync::Notify;
 use tokio::time::MissedTickBehavior;
 
 pub use self::cron_schedule::ZonedSchedule;
-pub use self::tick::{run_due_triggers, ScheduledRunStarter, TickReport};
+pub use self::tick::{hold_for_relaunch, release_relaunch_hold, run_due_triggers, ScheduledRunStarter, TickReport};
 use crate::engine::RunManager;
 use crate::error::AppResult;
 use crate::storage::Database;

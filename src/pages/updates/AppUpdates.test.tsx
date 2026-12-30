@@ -16,6 +16,7 @@ vi.mock('@/api/updates', async (importOriginal) => ({
   checkForUpdate: vi.fn(),
   downloadUpdate: vi.fn(),
   installUpdateAndRelaunch: vi.fn(),
+  quitApp: vi.fn(),
   countRunningRuns: vi.fn(),
   getUpdateInstallBlocker: vi.fn(),
   notifyAppUpdate: vi.fn(),
@@ -88,6 +89,7 @@ beforeEach(() => {
   mockedUpdates.checkForUpdate.mockResolvedValue(null)
   mockedUpdates.downloadUpdate.mockResolvedValue(undefined)
   mockedUpdates.installUpdateAndRelaunch.mockResolvedValue(undefined)
+  mockedUpdates.quitApp.mockResolvedValue(undefined)
   mockedUpdates.countRunningRuns.mockResolvedValue(0)
 })
 
@@ -211,6 +213,9 @@ describe('Update ready banner', () => {
     )
     expect(within(banner).queryByRole('button', { name: 'Restart to update' })).not.toBeInTheDocument()
     expect(within(banner).queryByText(/Could not install/)).not.toBeInTheDocument()
+    // Without a tray icon the window is the only place to quit.
+    fireEvent.click(within(banner).getByRole('button', { name: 'Quit graphrt' }))
+    await waitFor(() => expect(mockedUpdates.quitApp).toHaveBeenCalledTimes(1))
     fireEvent.click(within(banner).getByRole('button', { name: 'Later' }))
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Update ready' })).not.toBeInTheDocument())
   })

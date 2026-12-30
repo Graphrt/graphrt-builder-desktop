@@ -56,9 +56,13 @@ pub async fn relaunch_after_update(app_handle: AppHandle) -> AppResult<()> {
         RelaunchWay::AppImage(path) => path,
     };
     let arguments: Vec<std::ffi::OsString> = env.args_os.iter().skip(1).cloned().collect();
+    // No scheduled run may start while this copy watches the new one: it would be cut off
+    // when this copy quits. The new copy runs what fell due meanwhile.
+    crate::scheduler::hold_for_relaunch().await;
     let started = tauri::async_runtime::spawn_blocking(move || relaunch::start_appimage(&path, &arguments))
         .await
-        .map_err(|error| AppError::Internal(format!("could not start the new version: {error}")))?;
+        .map_err(|error| AppError::Internal(format!("could not start the new version: {error}")))
+        .and_then(|started| started.map_err(|error| AppError::Internal(error.to_string())));
     match started {
         Ok(()) => {
             log::info!("the new version started; quitting this one");
@@ -66,10 +70,18 @@ pub async fn relaunch_after_update(app_handle: AppHandle) -> AppResult<()> {
             Ok(())
         }
         Err(error) => {
+            crate::scheduler::release_relaunch_hold();
             log::error!("the update is installed, but the new version did not open: {error}");
-            Err(AppError::Internal(error.to_string()))
+            Err(error)
         }
     }
+}
+
+/// Quits graphrt, as **Quit graphrt** in the tray menu does: for the window that says the update is
+/// installed but the new version did not open, on a desktop that shows no tray icon.
+#[crate::host::command(desktop_only)]
+pub fn quit_app(app_handle: AppHandle) {
+    app_handle.exit(0);
 }
 
 /// Opens a link of the release notes in the browser (`http` / `https` only).

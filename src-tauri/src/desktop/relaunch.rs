@@ -10,11 +10,15 @@
 //! `#! /usr/bin/env bash`, and on Ubuntu 26.04 `/usr/bin/env` then loads the old bundle's
 //! libsystemd and stops at once (``version `LIBSYSTEMD_254' not found``): the window
 //! closes and nothing opens. So here the new copy gets:
-//! - the computer's own environment ([`crate::child_env`], the rules every other program
-//!   graphrt starts gets), without the `GDK_BACKEND` graphrt set for itself
-//!   ([`crate::linux_display`]), so X11 and Wayland sessions get what they had;
+//! - the computer's own environment ([`crate::child_env`], the rules the file manager,
+//!   Node.js and the AI tools on this computer get when graphrt starts them), without the
+//!   `GDK_BACKEND` graphrt set for itself ([`crate::linux_display`]), so X11 and Wayland
+//!   sessions get what they had;
 //! - the same command line arguments, in the folder this copy was started from
 //!   ([`starting_folder`]), not in the old bundle;
+//! - none of this copy's open files: the AppImage runtime leaves the keep-alive pipe of the
+//!   old bundle's mount open, and a new copy holding it would keep the old bundle mounted
+//!   (with the replaced file's disk space) until it quits;
 //! - [`PREVIOUS_COPY_VAR`] with this process's id: the new copy waits until this one has
 //!   quit before it registers as the single instance ([`wait_for_previous_copy`]), so it
 //!   does not hand its window over to the copy that is closing.
@@ -92,13 +96,34 @@ pub fn appimage_command(
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
+    #[cfg(target_os = "linux")]
+    close_inherited_files(&mut command);
     command
+}
+
+/// Marks every file this process has open above stdin, stdout and stderr close-on-exec in
+/// the child only (between fork and exec), so the new copy gets none of them: not the old
+/// bundle's keep-alive pipe and mount folder, which the AppImage runtime hands down without
+/// close-on-exec. Rust's own error pipe is close-on-exec already, so a failed start is still
+/// reported. A kernel without `close_range` (before 5.11) leaves them open, as before.
+#[cfg(target_os = "linux")]
+fn close_inherited_files(command: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: the closure runs in the forked child before exec and only makes one raw
+    // system call, which is async-signal-safe; it touches no memory of the parent.
+    unsafe {
+        command.pre_exec(|| {
+            let first: libc::c_uint = 3;
+            let _ = libc::syscall(libc::SYS_close_range, first, libc::c_uint::MAX, libc::CLOSE_RANGE_CLOEXEC);
+            Ok(())
+        });
+    }
 }
 
 /// The folder the new copy starts in: the one this copy was started from (`OWD`, which the
 /// AppImage runtime sets), else the home folder, else `/`. Not this process's own working
-/// folder: the old bundle's `AppRun` moved into the bundle, which goes away when this copy
-/// quits (and a process still in it keeps the old bundle from being unmounted).
+/// folder: the old bundle's `AppRun` moved into the bundle, which goes away after this copy
+/// quits (and a process still in it would keep the old bundle from being unmounted).
 pub fn starting_folder(owd: Option<OsString>, home: Option<OsString>) -> PathBuf {
     [owd, home]
         .into_iter()
@@ -149,7 +174,7 @@ pub fn start_appimage(appimage: &std::path::Path, arguments: &[OsString]) -> Res
         arguments,
         &folder,
         crate::child_env::host_env_fixes(),
-        crate::linux_display::gdk_backend_set_by_graphrt(),
+        gdk_backend_set_by_graphrt(),
         std::process::id(),
     );
     let mut child = command.spawn().map_err(|error| RelaunchError::Spawn { path: appimage.to_path_buf(), error })?;
@@ -162,6 +187,15 @@ pub fn start_appimage(appimage: &std::path::Path, arguments: &[OsString]) -> Res
             Ok(())
         }
     }
+}
+
+/// Whether graphrt set `GDK_BACKEND` itself at start-up (only on Linux, see [`crate::linux_display`]).
+fn gdk_backend_set_by_graphrt() -> bool {
+    #[cfg(target_os = "linux")]
+    let set_here = crate::linux_display::gdk_backend_set_by_graphrt();
+    #[cfg(not(target_os = "linux"))]
+    let set_here = false;
+    set_here
 }
 
 /// When this copy was started by an older one after an update ([`PREVIOUS_COPY_VAR`]),
@@ -263,6 +297,8 @@ mod tests {
             .collect()
     }
 
+    /// Unix only: elsewhere `/tmp/...` is no absolute path and lists are not split on `:`.
+    #[cfg(unix)]
     #[test]
     fn the_new_appimage_gets_the_computers_environment_and_the_same_arguments() {
         let arguments = [OsString::from("--minimized"), OsString::from("a b")];
@@ -374,6 +410,29 @@ mod tests {
         assert_eq!(folder(None, Some(home.path())), home.path());
         assert_eq!(folder(Some(std::path::Path::new("relative")), None), std::path::Path::new("/"));
         assert_eq!(folder(None, None), std::path::Path::new("/"));
+    }
+
+    /// A file open in this process without close-on-exec (as the AppImage runtime hands down
+    /// its keep-alive pipe) is not open in the new copy, and stays open here.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_new_copy_gets_none_of_this_copys_open_files() {
+        let file = tempfile::tempfile().unwrap();
+        // `dup` makes a descriptor without close-on-exec, like the runtime's pipe.
+        use std::os::fd::AsRawFd;
+        let inherited = unsafe { libc::dup(file.as_raw_fd()) };
+        assert!(inherited > 2);
+        let arguments = [OsString::from("-c"), OsString::from("ls /proc/self/fd")];
+        let output =
+            appimage_command(std::path::Path::new("/bin/sh"), &arguments, std::path::Path::new("/"), &[], false, 9)
+                .output()
+                .unwrap();
+        let open: Vec<String> = String::from_utf8_lossy(&output.stdout).split_whitespace().map(str::to_owned).collect();
+        assert!(open.contains(&"0".to_owned()) && open.contains(&"1".to_owned()), "{open:?}");
+        assert!(!open.contains(&inherited.to_string()), "fd {inherited} reached the child: {open:?}");
+        // Still open in this process.
+        assert_ne!(unsafe { libc::fcntl(inherited, libc::F_GETFD) }, -1);
+        unsafe { libc::close(inherited) };
     }
 
     #[test]

@@ -126,6 +126,15 @@ export async function installUpdateAndRelaunch(): Promise<void> {
 }
 
 /**
+ * Quits graphrt, as **Quit graphrt** in the tray menu does (for a desktop that shows no tray icon).
+ *
+ * @throws BackendError - when the backend cannot be reached
+ */
+export async function quitApp(): Promise<void> {
+  await callBackend('quit_app')
+}
+
+/**
  * Why this copy of graphrt cannot install an update, or null when it can (always null
  * outside macOS and in the browser preview).
  *
