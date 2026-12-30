@@ -213,6 +213,8 @@ describe('a run that succeeded and did not finish all of its work', () => {
   it('says how many items failed, at which step and why, in one line', () => {
     expect(describePartial({ status: 'succeeded', partial: [twoOfFive] })).toBe('Finished in part: 2 of 5 items failed at Compare prices: missing output `our_price`')
     expect(describePartial({ status: 'succeeded', partial: [handled] })).toBe('Finished in part: Send the report failed 1 of 1 times and the agent went on: No email password')
+    const unknownModel = { ...twoOfFive, firstError: 'bad request: The model `gpt-4o-mni` does not exist' }
+    expect(describePartial({ status: 'succeeded', partial: [unknownModel] })).toBe('Finished in part: 2 of 5 items failed at Compare prices: The model `gpt-4o-mni` does not exist')
     expect(describePartial({ status: 'succeeded', partial: [twoOfFive, handled] })).toBe(
       'Finished in part: 2 of 5 items failed at Compare prices: missing output `our_price` (and 1 more step with failures)',
     )

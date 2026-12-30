@@ -471,6 +471,30 @@ pub fn provider_words<'a>(error: &'a str, provider: &str, model: &str) -> &'a st
     }
 }
 
+/// A refused model call as people read it: without graphrt's kind (`model_bad_request: `, in front of a run's own
+/// error) and its "bad request" label, which is wrong for an unknown model (OpenAI answers 404). The round or item
+/// of a loop or iteration stays. Any other error is returned as it is. Same rule as `withoutBadRequestLabel` in
+/// `src/pages/agent-run/runErrorText.ts`.
+pub fn without_bad_request_label(error: &str) -> String {
+    let text = error.strip_prefix("model_bad_request: ").unwrap_or(error);
+    let mut kept = 0;
+    loop {
+        let rest = &text[kept..];
+        if let Some(after) = rest.strip_prefix("bad request: ") {
+            return format!("{}{}", &text[..kept], after.trim_start());
+        }
+        let Some(label) = ["iteration item ", "loop round "].into_iter().find(|label| rest.starts_with(label)) else {
+            return if kept == 0 && text.len() == error.len() { error.to_owned() } else { text.to_owned() };
+        };
+        let digits = rest[label.len()..].chars().take_while(char::is_ascii_digit).count();
+        let prefix = label.len() + digits + " failed: ".len();
+        if digits == 0 || !rest[label.len() + digits..].starts_with(" failed: ") {
+            return text.to_owned();
+        }
+        kept += prefix;
+    }
+}
+
 /// Where `named` (`provider/model: `) last starts a name in `error`: never in the middle of a longer provider name
 /// (`azure-openai/gpt-4o-mini: ` does not name `openai/gpt-4o-mini`).
 fn named_at(error: &str, named: &str) -> Option<usize> {

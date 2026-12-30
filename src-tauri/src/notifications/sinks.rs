@@ -119,7 +119,10 @@ fn describe_run(
             .with_target(target)
         }
         RunStatus::Failed => {
-            let body = run.error_message.clone().unwrap_or_else(|| strings.see_what_went_wrong_body().to_owned());
+            let body = run.error_message.as_deref().map_or_else(
+                || strings.see_what_went_wrong_body().to_owned(),
+                crate::agent_graph::closing_models::without_bad_request_label,
+            );
             NotificationDraft::new(NotificationKind::RunFailed, Severity::Error, strings.failed_title(agent_name), body)
                 .with_target(target)
         }
@@ -328,6 +331,18 @@ mod tests {
             (inbox[0].title.as_str(), inbox[0].body.as_str()),
             ("Maps leads to WhatsApp failed", "Gmail said no")
         );
+    }
+
+    #[test]
+    fn a_failed_run_on_an_unknown_model_is_no_bad_request() {
+        let fixture = fixture(AgentKind::Task);
+        let run = fixture.db.insert_run(&fixture.agent_id, 1, RunTrigger::Manual).unwrap();
+        let stored = "model_bad_request: bad request: The model `gpt-4o-mni` does not exist";
+        fixture.db.finish_run(&run.id, RunStatus::Failed, None, Some(stored)).unwrap();
+
+        fixture.run_sink().send(fixture.run_payload(&run, RunStatus::Failed, "status_changed"));
+
+        assert_eq!(fixture.inbox()[0].body, "The model `gpt-4o-mni` does not exist");
     }
 
     #[test]

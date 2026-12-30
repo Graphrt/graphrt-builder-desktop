@@ -64,8 +64,10 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
     // What the steps that finished used, per kind of token: the rest of the run's total is what
     // failed steps used (graphrt reports their tokens only in the run's total).
     let mut steps_usage = graphrt_core::Usage::default();
-    // The models of model steps that failed, whose tokens are in that rest.
-    let mut failed_models: Vec<(String, String)> = Vec::new();
+    // Model steps that started and have not finished (exec id -> model): once the run has ended,
+    // those left over failed, or were stopped by a limit or by another step failing (graphrt writes
+    // no `node_failed` then), and their tokens are in that rest.
+    let mut open_steps: HashMap<String, (String, String)> = HashMap::new();
     // Prices are the ones of the run's day: a model whose price changed since keeps the cost it had.
     let day = chrono::DateTime::parse_from_rfc3339(&run.started_at)
         .map(|started| started.date_naive())
@@ -76,6 +78,13 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
             Some("node_started") => {
                 if let (Some(exec_id), Some(kind)) = (text("exec_id"), text("kind")) {
                     kinds.insert(exec_id.to_owned(), kind.to_owned());
+                    if !CONTAINER_NODE_KINDS.contains(&kind) {
+                        let model =
+                            models.model_of(text("frame").unwrap_or_default(), text("node_id").unwrap_or_default());
+                        if let Some(model) = model {
+                            open_steps.insert(exec_id.to_owned(), model);
+                        }
+                    }
                 }
             }
             Some("node_progress") if text("name") == Some("budget") => {
@@ -95,22 +104,9 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
                     calls.entry(exec_id.to_owned()).or_default().backups.push((provider.to_owned(), model.to_owned()));
                 }
             }
-            Some("node_failed") => {
-                // `limit_exceeded` is also the step, depth and time limits: only the budget's own words count.
-                if text("error_type") == Some("limit_exceeded") {
-                    limit_reached |= text("error").is_some_and(is_budget_stop);
-                }
-                let kind = text("exec_id").and_then(|exec_id| kinds.get(exec_id)).map(String::as_str);
-                if kind.is_some_and(|kind| CONTAINER_NODE_KINDS.contains(&kind)) {
-                    continue;
-                }
-                if let Some(model) =
-                    models.model_of(text("frame").unwrap_or_default(), text("node_id").unwrap_or_default())
-                {
-                    if !failed_models.contains(&model) {
-                        failed_models.push(model);
-                    }
-                }
+            // `limit_exceeded` is also the step, depth and time limits: only the budget's own words count.
+            Some("node_failed") if text("error_type") == Some("limit_exceeded") => {
+                limit_reached |= text("error").is_some_and(is_budget_stop);
             }
             // The run's own total also counts steps that failed (a step stopped at the limit).
             Some("run_succeeded" | "run_failed") => {
@@ -121,6 +117,9 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
                 }
             }
             Some("node_succeeded") => {
+                if let Some(exec_id) = text("exec_id") {
+                    open_steps.remove(exec_id);
+                }
                 let kind = text("exec_id").and_then(|exec_id| kinds.get(exec_id)).map(String::as_str);
                 if kind.is_some_and(|kind| CONTAINER_NODE_KINDS.contains(&kind)) {
                     continue;
@@ -149,8 +148,18 @@ pub fn run_budget(db: &Database, run: &Run, events: &[Json]) -> AppResult<RunBud
             _ => {}
         }
     }
-    // Tokens of the run's total that no finished step reported were used by the model steps
-    // that failed. (Without a failed model step the rest is left as before: it is not a step's.)
+    // The run has ended (only an ended run has a total): tokens of its total that no finished step
+    // reported were used by the model steps left over, by their own model or by a backup that
+    // answered some of their calls. (Without such a step the rest is left as before.)
+    let mut failed_models: Vec<(String, String)> = Vec::new();
+    for (exec_id, model) in &open_steps {
+        let backups = calls.get(exec_id).map(|step| step.backups.as_slice()).unwrap_or_default();
+        for model in std::iter::once(model).chain(backups) {
+            if !failed_models.contains(model) {
+                failed_models.push(model.clone());
+            }
+        }
+    }
     if let (Some(run_usage), false) = (&run_usage, failed_models.is_empty()) {
         if billable(run_usage) > tokens_used {
             let rest = graphrt_core::Usage {
@@ -540,6 +549,7 @@ graph:
         run.error_message = Some("token budget of 20000 exceeded (20412 used)".into());
         assert!(run_budget(&db, &run, &[]).unwrap().limit_reached);
         let failed_run = vec![
+            json!({"type": "node_started", "frame": "", "node_id": "assistant", "exec_id": "e1", "kind": "agent"}),
             json!({"type": "node_failed", "frame": "", "node_id": "assistant", "exec_id": "e1", "error_type": "limit_exceeded", "error": "step limit exceeded"}),
             json!({"type": "run_failed", "error": "step limit exceeded", "error_type": "limit_exceeded", "usage": {"prompt_tokens": 9000, "completion_tokens": 1000, "total_tokens": 10000}}),
         ];
@@ -619,24 +629,38 @@ graph:
             })
             .unwrap()
         };
-        let failed = vec![
-            json!({"type": "node_failed", "frame": "", "node_id": "assistant", "exec_id": "e1", "error_type": "limit_exceeded",
-                   "error": "token budget of 1500 exceeded (2000 used)"}),
+        let started =
+            json!({"type": "node_started", "frame": "", "node_id": "assistant", "exec_id": "e1", "kind": "agent"});
+        let usage = json!({"prompt_tokens": 1000, "completion_tokens": 1000, "total_tokens": 2000});
+        // What graphrt writes when the token limit stops the run: no `node_failed`, the tokens only
+        // in the run's total.
+        let stopped = vec![
+            started.clone(),
             json!({"type": "run_failed", "error": "token budget of 1500 exceeded (2000 used)", "error_type": "limit_exceeded",
-                   "usage": {"prompt_tokens": 1000, "completion_tokens": 1000, "total_tokens": 2000}}),
+                   "usage": usage}),
         ];
         let priced = agent_on(LEAD.into());
         let run = db.insert_run(&priced.id, priced.current_version, RunTrigger::Test).unwrap();
-        let budget = run_budget(&db, &run, &failed).unwrap();
+        let budget = run_budget(&db, &run, &stopped).unwrap();
         assert_eq!((budget.tokens_used, budget.estimated_cost_micros), (2_000, Some(750)), "gpt-4o-mini's price");
-        assert!(budget.limit_reached);
 
         let deepseek =
             agent_on(LEAD.replace("provider: openai, name: gpt-4o-mini", "provider: deepseek, name: deepseek-flash"));
         let run = db.insert_run(&deepseek.id, deepseek.current_version, RunTrigger::Test).unwrap();
-        let budget = run_budget(&db, &run, &failed).unwrap();
+        let budget = run_budget(&db, &run, &stopped).unwrap();
         assert_eq!(budget.estimated_cost_micros, None, "not $0.00");
         assert_eq!(budget.unpriced_models, vec!["deepseek-flash".to_owned()]);
+
+        // A step that fails by itself (a provider error after some turns) does write `node_failed`.
+        let failed = vec![
+            started.clone(),
+            json!({"type": "node_failed", "frame": "", "node_id": "assistant", "exec_id": "e1", "error_type": "model_server",
+                   "error": "server error (503): overloaded"}),
+            json!({"type": "run_failed", "error": "model_server: server error (503): overloaded", "error_type": "model_server",
+                   "usage": usage}),
+        ];
+        let failed_budget = run_budget(&db, &run, &failed).unwrap();
+        assert_eq!((failed_budget.estimated_cost_micros, failed_budget.unpriced_models.len()), (None, 1));
 
         // A replay called no model: it cost nothing, whatever the recorded run's models cost.
         let replay = budget.clone().for_a_replay();
@@ -646,9 +670,69 @@ graph:
         );
 
         // A step that failed before it used any token changes nothing.
-        let early = vec![json!({"type": "node_failed", "frame": "", "node_id": "assistant", "exec_id": "e1",
-                                "error_type": "price_missing", "error": "no price"})];
+        let early = vec![
+            started.clone(),
+            json!({"type": "node_failed", "frame": "", "node_id": "assistant", "exec_id": "e1",
+                   "error_type": "price_missing", "error": "no price"}),
+            json!({"type": "run_failed", "error": "no price", "error_type": "price_missing"}),
+        ];
         assert_eq!(run_budget(&db, &run, &early).unwrap().estimated_cost_micros, Some(0));
+    }
+
+    /// Only a run that has ended has steps left over: a paused or running one has no total yet,
+    /// and its open model step is not a cost nobody knows.
+    #[test]
+    fn a_paused_or_running_run_has_no_steps_left_over() {
+        let db = Database::open_in_memory().unwrap();
+        let flow_yaml = LEAD.replace("provider: openai, name: gpt-4o-mini", "provider: deepseek, name: deepseek-flash");
+        let agent = db
+            .create_agent(NewAgent {
+                name: "Lead".into(),
+                kind: AgentKind::Task,
+                description: String::new(),
+                flow_yaml,
+            })
+            .unwrap();
+        let mut run = db.insert_run(&agent.id, agent.current_version, RunTrigger::Test).unwrap();
+        let running = vec![
+            json!({"type": "node_started", "frame": "", "node_id": "assistant", "exec_id": "e1", "kind": "agent"}),
+            json!({"type": "node_progress", "frame": "", "node_id": "assistant", "exec_id": "e1", "name": "agent_step", "data": {}}),
+        ];
+        for status in [RunStatus::Running, RunStatus::Paused] {
+            run.status = status;
+            let budget = run_budget(&db, &run, &running).unwrap();
+            assert_eq!((budget.estimated_cost_micros, budget.unpriced_models.len()), (Some(0), 0), "{status:?}");
+        }
+    }
+
+    /// A step on a priced model whose calls a backup without a price answered: the backup is
+    /// named, the cost is not known.
+    #[test]
+    fn a_left_over_step_counts_the_backup_that_answered() {
+        let db = Database::open_in_memory().unwrap();
+        let agent = db
+            .create_agent(NewAgent {
+                name: "Lead".into(),
+                kind: AgentKind::Task,
+                description: String::new(),
+                flow_yaml: LEAD.into(),
+            })
+            .unwrap();
+        let run = db.insert_run(&agent.id, agent.current_version, RunTrigger::Test).unwrap();
+        let events = vec![
+            json!({"type": "node_started", "frame": "", "node_id": "assistant", "exec_id": "e1", "kind": "agent"}),
+            json!({"type": "node_progress", "frame": "", "node_id": "assistant", "exec_id": "e1", "name": "agent_step", "data": {}}),
+            json!({"type": "node_progress", "frame": "", "node_id": "assistant", "exec_id": "e1", "name": "model_failover",
+                   "data": {"provider": "deepseek", "model": "deepseek-flash",
+                            "failed": [{"provider": "openai", "model": "gpt-4o-mini", "reason": "server error (503)"}]}}),
+            json!({"type": "node_failed", "frame": "", "node_id": "assistant", "exec_id": "e1", "error_type": "timeout",
+                   "error": "step timed out"}),
+            json!({"type": "run_failed", "error": "step timed out", "error_type": "timeout",
+                   "usage": {"prompt_tokens": 1000, "completion_tokens": 1000, "total_tokens": 2000}}),
+        ];
+        let budget = run_budget(&db, &run, &events).unwrap();
+        assert_eq!(budget.estimated_cost_micros, None, "not gpt-4o-mini's price as the whole cost");
+        assert_eq!(budget.unpriced_models, vec!["deepseek-flash".to_owned()]);
     }
 
     fn credit_agent(db: &Database, model: &str) -> crate::storage::models::Agent {

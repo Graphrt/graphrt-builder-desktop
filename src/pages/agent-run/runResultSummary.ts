@@ -197,7 +197,7 @@ export function describePartial(summary: Pick<RunSummary, 'status' | 'partial'>)
 function describeOne(failure: PartialFailure): string {
   const t = messages().agentRun
   const describe = failure.handled ? t.partialHandledLine : t.partialFailureLine
-  return describe(failure.failed, failure.total, failure.title || failure.stepId, failure.firstError)
+  return describe(failure.failed, failure.total, failure.title || failure.stepId, withoutBadRequestLabel(failure.firstError))
 }
 
 /** Why a run failed: for a model its vendor shut down, which one and what to switch to in the app's language. */

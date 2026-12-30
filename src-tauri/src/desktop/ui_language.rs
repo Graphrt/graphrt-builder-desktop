@@ -221,7 +221,8 @@ impl UiStrings {
     /// "2 of 5 items failed at Compare prices: missing output": what a run that succeeded did not finish, for its notification.
     pub fn partial_body(self, failure: &crate::run_summary::PartialFailure) -> String {
         let step = if failure.title.is_empty() { &failure.step_id } else { &failure.title };
-        let (failed, total, error) = (failure.failed, failure.total, &failure.first_error);
+        let (failed, total) = (failure.failed, failure.total);
+        let error = crate::agent_graph::closing_models::without_bad_request_label(&failure.first_error);
         match (self.language, failure.handled) {
             (UiLanguage::En, false) => format!("{failed} of {total} items failed at {step}: {error}"),
             (UiLanguage::En, true) => format!("{step} failed {failed} of {total} times and the agent went on: {error}"),
@@ -418,6 +419,27 @@ fn join_indonesian(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_partly_finished_run_on_an_unknown_model_is_no_bad_request() {
+        let failure = crate::run_summary::PartialFailure {
+            step_id: "write".into(),
+            title: "Write".into(),
+            failed: 2,
+            total: 5,
+            first_error: "bad request: The model `gpt-4o-mni` does not exist".into(),
+            handled: false,
+            failed_steps: Vec::new(),
+        };
+        assert_eq!(
+            UiStrings::new(UiLanguage::En).partial_body(&failure),
+            "2 of 5 items failed at Write: The model `gpt-4o-mni` does not exist"
+        );
+        assert_eq!(
+            UiStrings::new(UiLanguage::Id).partial_body(&failure),
+            "2 dari 5 butir gagal di langkah Write: The model `gpt-4o-mni` does not exist"
+        );
+    }
 
     #[test]
     fn parses_and_prints_the_stored_value() {

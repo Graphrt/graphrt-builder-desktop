@@ -432,3 +432,24 @@ fn the_sentence_quotes_the_provider_without_the_bad_request_label() {
          switch its steps to gpt-5.4-mini. OpenAI said: The model `gpt-4o-mini` does not exist"
     );
 }
+
+/// The run's own error and an item's error lose graphrt's kind and "bad request" label; other errors stay.
+#[test]
+fn people_never_read_bad_request_for_an_unknown_model() {
+    let answer = "The model `gpt-4o-mni` does not exist";
+    assert_eq!(without_bad_request_label(&format!("model_bad_request: bad request: {answer}")), answer);
+    assert_eq!(without_bad_request_label(&format!("bad request: {answer}")), answer);
+    assert_eq!(
+        without_bad_request_label(&format!("iteration item 2 failed: bad request: {answer}")),
+        format!("iteration item 2 failed: {answer}")
+    );
+    assert_eq!(
+        without_bad_request_label("model_auth: authentication failed: wrong key"),
+        "model_auth: authentication failed: wrong key"
+    );
+    assert_eq!(without_bad_request_label("http: 400 bad request: nope"), "http: 400 bad request: nope");
+    assert_eq!(
+        without_bad_request_label("iteration item x failed: bad request: y"),
+        "iteration item x failed: bad request: y"
+    );
+}
