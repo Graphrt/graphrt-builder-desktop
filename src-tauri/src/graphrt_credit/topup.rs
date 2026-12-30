@@ -11,7 +11,7 @@
 //!       "payment_url": "https://..." }
 //! ```
 //!
-//! No `channel_code` is sent: the answer is one hosted page (Midtrans Snap) where the payer picks the payment method.
+//! No `channel_code` is sent: the answer is one hosted page (BorderPay) where the payer picks the payment method.
 //! The page decides which methods exist, so the app names none and never shows a fee or a method of its own. The
 //! payment gateway is the owner's choice and may change again; nothing the person sees names it.
 //!
