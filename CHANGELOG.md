@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Security
+
+- **D-Bus libraries updated.** zbus and zvariant, which the app uses to talk to the desktop (notifications on Linux and the check for an already running copy), had two known flaws (RUSTSEC-2026-0740 and RUSTSEC-2026-0741, published 29 December 2026). The app now uses zbus 5.19.2 and 6.10.0 and zvariant 5.15.2, which fix them.
+
 ### Fixed
 
 - **"Restart to update" opens graphrt again on Ubuntu 26.04.** After the update was installed, the Linux AppImage closed and never opened again: the new copy was started with everything the old AppImage had set up for itself, and its start script (`/usr/bin/env bash`) then loaded the old copy's bundled libsystemd, which the newer `/usr/bin/env` of Ubuntu 26.04 cannot use (``version `LIBSYSTEMD_254' not found``). The new copy now starts with the computer's own environment, as every other program graphrt starts already does, with the same command line arguments, on X11 and Wayland. It waits until the old copy has quit before it takes over, so it does not hand its window to the copy that is closing. If the new copy stops right after it started, graphrt stays open and says that the update is installed and to quit graphrt and open it again, instead of leaving you with no window. Windows and macOS restart as before (macOS through LaunchServices), and so does a Linux install from the .deb or .rpm. **Updating to this version from 0.4.15 or older on Ubuntu 26.04 still ends with a closed window**, because the old version starts the new one: the update is installed, open graphrt again yourself. From this version on, updates open graphrt again by themselves.
