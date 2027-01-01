@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use super::adapter::CallPlan;
+use super::adapter::{CallOptions, CallPlan};
 use super::detect::Detection;
 use super::{LocalCli, CLI_DEFAULT_MODEL};
 
@@ -19,8 +19,9 @@ pub fn plan_call(
     model: &str,
     workdir: &Path,
     instructions_path: Option<&Path>,
+    options: CallOptions,
 ) -> CallPlan {
-    cli.adapter().plan_call(detection, model, workdir, instructions_path)
+    cli.adapter().plan_call(detection, model, workdir, instructions_path, options)
 }
 
 /// Arguments for one call; `instructions_path` when there are system instructions.
@@ -32,7 +33,7 @@ pub fn build_args(
     workdir: &Path,
     instructions_path: Option<&Path>,
 ) -> Vec<String> {
-    plan_call(cli, detection, model, workdir, instructions_path).args
+    plan_call(cli, detection, model, workdir, instructions_path, CallOptions::default()).args
 }
 
 /// Model names become one argument after `--model` / `-m`; anything that could read as

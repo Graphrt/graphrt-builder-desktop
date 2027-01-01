@@ -86,6 +86,19 @@ const familyByKind: Readonly<Record<string, ErrorFamily>> = {
   template: 'agentSteps',
 }
 
+/**
+ * Failures of a model step whose kind is shared with other causes (`model_config`, `model_auth`…); the
+ * backend's fixed wording tells them apart (`src-tauri/src/local_cli/parse.rs`, `images.rs`, `model.rs`
+ * and graphrt's picture check).
+ */
+const familyByWording: ReadonlyArray<{ kind: string; wording: RegExp; family: ErrorFamily }> = [
+  { kind: 'model_config', wording: /can't read this picture/, family: 'pictureRefused' },
+  { kind: 'invalid_input', wording: /image `.*` was refused/, family: 'pictureRefused' },
+  { kind: 'model_rate_limit', wording: /reached a limit of your .+ plan/, family: 'planLimit' },
+  { kind: 'model_auth', wording: /is not signed in on this computer/, family: 'toolSignedOut' },
+  { kind: 'model_quota', wording: /turn on "Use my .+ plan"/, family: 'gatewayCredit' },
+]
+
 const remedyByFamily: Readonly<Partial<Record<ErrorFamily, ErrorRemedy>>> = {
   setupRequired: 'pluginSettings',
   permissionDenied: 'pluginSettings',
@@ -97,6 +110,8 @@ const remedyByFamily: Readonly<Partial<Record<ErrorFamily, ErrorRemedy>>> = {
   outOfCredit: 'connections',
   modelTextTooLong: 'connections',
   modelRefused: 'connections',
+  planLimit: 'connections',
+  gatewayCredit: 'connections',
   pluginProblem: 'pluginPage',
   pluginStopped: 'pluginPage',
   pluginMismatch: 'pluginPage',
@@ -170,15 +185,17 @@ const pluginRemedies: readonly ErrorRemedy[] = ['pluginSettings', 'pluginPage']
  * caller then shows the message as it is).
  *
  * @param kind - The error kind / `error_type` (string | null | undefined)
+ * @param message - The original message, for kinds that cover several causes (string)
  * @returns Headline, next step and remedy in the current language (ErrorHelp | null)
  *
  * @example
  * explainErrorKind('setup_required')?.remedy // 'pluginSettings'
  * explainErrorKind('something_new') // null
  */
-export function explainErrorKind(kind: string | null | undefined): ErrorHelp | null {
+export function explainErrorKind(kind: string | null | undefined, message = ''): ErrorHelp | null {
   if (!kind) return null
-  const family = Object.hasOwn(familyByKind, kind) ? familyByKind[kind] : undefined
+  const worded = familyByWording.find((entry) => entry.kind === kind && entry.wording.test(message))
+  const family = worded?.family ?? (Object.hasOwn(familyByKind, kind) ? familyByKind[kind] : undefined)
   if (!family) return null
   const { headline, nextStep } = messages().errorHelp.families[family]
   return { family, headline, nextStep, remedy: remedyByFamily[family] ?? null }
@@ -228,5 +245,5 @@ function backendErrorKind(error: BackendError): string | null {
  */
 export function explainBackendError(error: unknown): ErrorHelp | null {
   if (!(error instanceof BackendError)) return null
-  return explainErrorKind(backendErrorKind(error))
+  return explainErrorKind(backendErrorKind(error), error.message)
 }

@@ -155,6 +155,7 @@ macro_rules! for_each_command {
             commands::credentials::set_ollama_base_url,
             commands::credentials::list_available_models,
             commands::credentials::set_local_cli_enabled,
+            commands::credentials::set_local_cli_uses_own_plan,
             commands::credentials::check_local_cli,
             commands::credentials::open_model_install_page,
             commands::credentials::get_welcome_choice,

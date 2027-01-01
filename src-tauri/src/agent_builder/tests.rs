@@ -363,12 +363,12 @@ async fn steps_a_local_cli_cannot_run_are_sent_back_for_repair() {
     let db = test_database();
     let cli_draft = SIMPLE_ANSWER.replace(
         "      model:\n        provider: openai\n        name: gpt-4o-mini\n",
-        "      vision: { enabled: true }\n      model:\n        provider: claude-code-cli\n        name: default\n",
+        "      vision: { enabled: true }\n      model:\n        provider: codex-cli\n        name: default\n",
     );
     let (mock, mut builder) =
         mock_builder(&[fenced_reply("Quick answers", &cli_draft), fenced_reply("Quick answers", SIMPLE_ANSWER)]);
-    builder.available_providers = vec!["openai".into(), "claude-code-cli".into()];
-    builder.choice = ModelChoice { provider: ModelProvider::ClaudeCodeCli, name: "default".into() };
+    builder.available_providers = vec!["openai".into(), "codex-cli".into()];
+    builder.choice = ModelChoice { provider: ModelProvider::CodexCli, name: "default".into() };
 
     build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await.unwrap();
 
@@ -2064,12 +2064,12 @@ async fn a_repair_of_a_new_agent_may_send_only_the_steps_it_mends() {
     let db = test_database();
     let cli_draft = SIMPLE_ANSWER.replace(
         "      model:\n        provider: openai\n        name: gpt-4o-mini\n",
-        "      vision: { enabled: true }\n      model:\n        provider: claude-code-cli\n        name: default\n",
+        "      vision: { enabled: true }\n      model:\n        provider: codex-cli\n        name: default\n",
     );
-    let patch = "I took the picture reading out.\n```yaml\nreplace_steps:\n  - id: answer_question\n    type: llm\n    title: Answer the question\n    model:\n      provider: claude-code-cli\n      name: default\n    prompt_template:\n      - { role: system, text: \"You answer clearly in at most three sentences.\" }\n      - { role: user, text: \"{{#start.question#}}\" }\n```";
+    let patch = "I took the picture reading out.\n```yaml\nreplace_steps:\n  - id: answer_question\n    type: llm\n    title: Answer the question\n    model:\n      provider: codex-cli\n      name: default\n    prompt_template:\n      - { role: system, text: \"You answer clearly in at most three sentences.\" }\n      - { role: user, text: \"{{#start.question#}}\" }\n```";
     let (mock, mut builder) = mock_builder(&[fenced_reply("Quick answers", &cli_draft), patch.to_owned()]);
-    builder.available_providers = vec!["openai".into(), "claude-code-cli".into()];
-    builder.choice = ModelChoice { provider: ModelProvider::ClaudeCodeCli, name: "default".into() };
+    builder.available_providers = vec!["openai".into(), "codex-cli".into()];
+    builder.choice = ModelChoice { provider: ModelProvider::CodexCli, name: "default".into() };
 
     let agent = build_agent_with_model(&db, &builder, request("Answer a question", None), &|_| {}).await.unwrap();
 
@@ -2078,6 +2078,26 @@ async fn a_repair_of_a_new_agent_may_send_only_the_steps_it_mends() {
     assert_eq!(mock.requests().len(), 2, "the patch is the fix: no more rounds");
     assert!(!agent.flow_yaml.contains("vision"), "{}", agent.flow_yaml);
     assert!(agent.flow_yaml.contains("id: reply"), "the steps the patch does not name stay: {}", agent.flow_yaml);
+}
+
+/// Claude Code reads images, so a draft with `vision` on it is fine as it is.
+#[tokio::test]
+async fn a_draft_that_reads_pictures_with_claude_code_is_accepted() {
+    let db = test_database();
+    let draft = SIMPLE_ANSWER.replace(
+        "      model:\n        provider: openai\n        name: gpt-4o-mini\n",
+        "      vision: { enabled: true }\n      model:\n        provider: claude-code-cli\n        name: default\n",
+    );
+    let (mock, mut builder) = mock_builder(&[fenced_reply("Quick answers", &draft)]);
+    builder.available_providers = vec!["claude-code-cli".into()];
+    builder.choice = ModelChoice { provider: ModelProvider::ClaudeCodeCli, name: "default".into() };
+
+    let agent = build_agent_with_model(&db, &builder, request("Read a picture", None), &|_| {}).await.unwrap();
+
+    assert!(agent.flow_yaml.contains("vision"), "{}", agent.flow_yaml);
+    assert_eq!(mock.requests().len(), 1, "nothing to repair");
+    let system_prompt = mock.requests()[0].messages[0].text();
+    assert!(system_prompt.contains("It reads images in `llm` steps with `vision`"), "the builder is told up front");
 }
 
 mod unavailable_providers_message_tests {

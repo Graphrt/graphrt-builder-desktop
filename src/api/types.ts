@@ -213,6 +213,10 @@ export interface LocalCliStatus {
   signIn: LocalCliSignIn
   /** Docs page explaining how to install it. */
   installUrl: string
+  /** Claude Code: its own settings send calls to a gateway although a Claude plan is signed in too. */
+  planBehindGateway?: boolean
+  /** The user chose that plan over the gateway for the calls graphrt starts (off by default). */
+  usesOwnPlan?: boolean
 }
 
 export interface ProviderStatus {

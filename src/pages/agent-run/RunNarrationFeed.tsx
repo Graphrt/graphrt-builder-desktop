@@ -27,7 +27,7 @@ function NarrationText({ line, onOpenApproval }: { line: NarrationLine; onOpenAp
 
 /** Under a failure line: what to do next and the original message for a known kind, else the raw text folded. */
 function FailureDetails({ line, rawError }: { line: NarrationLine; rawError: string }) {
-  const help = line.closedModel ? explainClosedModel(line.closedModel) : explainErrorKind(line.errorType)
+  const help = line.closedModel ? explainClosedModel(line.closedModel) : explainErrorKind(line.errorType, rawError)
   if (help) return <ErrorHelpNotice help={help} detail={originalMessage(rawError, line.errorType, line.closedModel ?? null)} pluginName={line.pluginName} showsHeadline={false} className="max-w-[92%]" />
   return (
     <details className="text-[12px] text-body">

@@ -83,6 +83,20 @@ export function setLocalCliEnabled(provider: LocalCliProvider, enabled: boolean)
 }
 
 /**
+ * Chooses the signed-in Claude plan over a gateway set in Claude Code's own settings, only for the
+ * calls graphrt starts. Claude Code's settings file is not changed.
+ *
+ * @param provider - The CLI provider; only Claude Code has this choice (LocalCliProvider)
+ * @param usesOwnPlan - True for the plan, false for the gateway (boolean)
+ * @returns The provider's updated status (Promise<ProviderStatus>)
+ * @throws BackendError - `invalid_input` for another provider
+ */
+export function setLocalCliUsesOwnPlan(provider: LocalCliProvider, usesOwnPlan: boolean): Promise<ProviderStatus> {
+  if (__SAMPLE_BACKEND__ && !hasRealBackend()) return sampleCredentialsBackend.setLocalCliUsesOwnPlan(provider, usesOwnPlan)
+  return callBackend('set_local_cli_uses_own_plan', { provider, usesOwnPlan })
+}
+
+/**
  * Runs one tiny prompt through a local CLI to see that it answers. Spends a little of the
  * user's plan, so call it only when the user asks ("Check connection").
  *

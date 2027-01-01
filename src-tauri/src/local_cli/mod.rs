@@ -18,6 +18,7 @@
 //!   macOS/Linux where GUI apps do not inherit the shell PATH), their version, the flags
 //!   their `--help` lists and whether they are signed in (their own status commands).
 //! - `prompt`: turns a graphrt `ChatRequest` into instructions + one prompt text.
+//! - `images`: the pictures of a request, checked, for a CLI that takes them (Claude Code).
 //! - `command`: the command line of one call (delegates to the adapter).
 //! - `parse`: shared output-parsing helpers and plain-language failures.
 //! - `model`: the `graphrt_llm::ChatModel` running a call.
@@ -32,6 +33,7 @@ pub mod capability;
 mod check;
 mod command;
 pub mod detect;
+mod images;
 mod model;
 mod models;
 mod parse;
@@ -124,6 +126,11 @@ impl LocalCli {
         self.info().sign_in_hint
     }
 
+    /// Whether it takes pictures (only Claude Code does).
+    pub fn reads_images(self) -> bool {
+        self.adapter().reads_images()
+    }
+
     /// The plan the CLI's usage counts against.
     pub fn plan_name(self) -> &'static str {
         self.info().plan_name
@@ -160,6 +167,29 @@ pub struct LocalCliStatus {
     pub path: Option<String>,
     pub sign_in: SignInState,
     pub install_url: String,
+    /// The CLI's own settings send its calls to a gateway although a plan is signed in too
+    /// (see [`detect::Detection::plan_behind_gateway`]).
+    pub plan_behind_gateway: bool,
+    /// The user chose the signed-in plan over that gateway for the calls graphrt starts.
+    pub uses_own_plan: bool,
+}
+
+/// Setting key: use the Claude plan, not the gateway set in Claude Code (off until the user turns it on).
+pub const CLAUDE_USE_PLAN_SETTING: &str = "local_cli_use_plan.claude-code-cli";
+
+/// Whether calls through `cli` skip the gateway of its own settings and use the signed-in
+/// plan; read failures count as off (logged), which leaves the CLI as the person set it up.
+pub fn uses_own_plan(cli: LocalCli, db: &crate::storage::Database) -> bool {
+    if cli != LocalCli::ClaudeCode {
+        return false;
+    }
+    match db.get_setting(CLAUDE_USE_PLAN_SETTING) {
+        Ok(value) => value.as_deref().map(str::trim) == Some("true"),
+        Err(error) => {
+            log::warn!("could not read which account {} uses: {error}", cli.display_name());
+            false
+        }
+    }
 }
 
 /// Reads whether the user turned `cli` on; read failures count as off (logged).
@@ -179,11 +209,11 @@ pub fn is_enabled(cli: LocalCli, db: &crate::storage::Database) -> bool {
 
 /// The status of `cli` from the cached detection (detects now when nothing is cached).
 pub fn status(cli: LocalCli, db: &crate::storage::Database) -> LocalCliStatus {
-    status_from(cli, is_enabled(cli, db), &detect::cached(cli, false))
+    status_from(cli, is_enabled(cli, db), uses_own_plan(cli, db), &detect::cached(cli, false))
 }
 
 /// The status of `cli` from one detection result.
-pub fn status_from(cli: LocalCli, enabled: bool, detection: &detect::Detection) -> LocalCliStatus {
+pub fn status_from(cli: LocalCli, enabled: bool, uses_own_plan: bool, detection: &detect::Detection) -> LocalCliStatus {
     LocalCliStatus {
         enabled,
         installed: detection.binary.is_some(),
@@ -192,5 +222,7 @@ pub fn status_from(cli: LocalCli, enabled: bool, detection: &detect::Detection) 
         path: detection.binary.as_ref().map(|path| path.display().to_string()),
         sign_in: detection.sign_in,
         install_url: cli.install_url().to_owned(),
+        plan_behind_gateway: detection.plan_behind_gateway,
+        uses_own_plan,
     }
 }

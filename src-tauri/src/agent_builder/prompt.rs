@@ -313,13 +313,17 @@ fn system_prompt(model: &ModelChoice, job: &str) -> String {
 }
 
 /// A local CLI model (Claude Code, Codex) answers text only: tell the builder to keep
-/// model steps to plain text so the draft can run on it.
+/// model steps to what it can do so the draft can run on it.
 fn append_local_cli_guide(rules: String, model: &ModelChoice) -> String {
     let Some(cli) = model.provider.local_cli() else { return rules };
+    let limits = if cli.reads_images() {
+        "It reads images in `llm` steps with `vision`, but cannot call tools, so do not write `agent` steps with `tools`"
+    } else {
+        "It cannot call tools and cannot read images, so do not write `agent` steps with `tools` or `vision`"
+    };
     format!(
         "{rules}\n- The model `{provider}` is {name} running on the user's computer: it answers text (and JSON) \
-         only. It cannot call tools and cannot read images, so do not write `agent` steps with `tools` or \
-         `vision` for it; use `llm` steps (structured output is fine) and do the tool work with other steps.",
+         only. {limits} for it; use `llm` steps (structured output is fine) and do the tool work with other steps.",
         provider = cli.provider_name(),
         name = cli.display_name()
     )

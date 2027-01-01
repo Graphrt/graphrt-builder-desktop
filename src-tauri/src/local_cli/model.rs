@@ -18,7 +18,7 @@ use tokio::process::{Child, ChildStdout, Command};
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::adapter::{CallPlan, InstructionsDelivery, PromptDelivery};
+use super::adapter::{CallOptions, CallPlan, InstructionsDelivery, PromptDelivery};
 use super::command::{is_valid_model_name, plan_call, INSTRUCTIONS_FILE_NAME};
 use super::detect::Detection;
 use super::parse::{parser_for, CliOutputParser};
@@ -28,23 +28,34 @@ use super::{LocalCli, CALL_TIMEOUT};
 /// Most of stderr kept for error messages (the end is what matters).
 const STDERR_TAIL_BYTES: usize = 8 * 1024;
 
+/// The help of a CLI version that takes pictures on stdin lists this flag.
+const IMAGE_INPUT_FLAG: &str = "--input-format";
+
 /// A model provider backed by a local CLI.
 #[derive(Debug, Clone)]
 pub struct LocalCliModel {
     cli: LocalCli,
     detection: Arc<Detection>,
     timeout: Duration,
+    uses_own_plan: bool,
 }
 
 impl LocalCliModel {
     /// A model for `cli` as detected, with the default [`CALL_TIMEOUT`].
     pub fn new(cli: LocalCli, detection: Arc<Detection>) -> Self {
-        Self { cli, detection, timeout: CALL_TIMEOUT }
+        Self { cli, detection, timeout: CALL_TIMEOUT, uses_own_plan: false }
     }
 
     /// The same model with another per-call timeout.
     pub fn with_timeout(mut self, timeout: Duration) -> Self {
         self.timeout = timeout;
+        self
+    }
+
+    /// The same model, skipping a gateway set in the CLI's own settings when `uses_own_plan`
+    /// (see [`super::uses_own_plan`]).
+    pub fn with_own_plan(mut self, uses_own_plan: bool) -> Self {
+        self.uses_own_plan = uses_own_plan;
         self
     }
 
@@ -57,10 +68,16 @@ impl LocalCliModel {
             LlmError::Config(format!("{name} is not installed on this computer (see {})", self.cli.install_url()))
         })?;
         let prompt = prepare_prompt(self.cli, &request)?;
+        let has_images = !prompt.images.is_empty();
+        if has_images && !self.detection.supports(IMAGE_INPUT_FLAG) {
+            return Err(LlmError::Config(format!("this {name} version is too old to read pictures: update it")));
+        }
         let workdir = crate::scratch::work_folder("graphrt-cli-")
             .map_err(|error| LlmError::Config(format!("could not make a working folder for {name}: {error}")))?;
         let instructions_path = self.write_instructions(&prompt, workdir.path())?;
-        let plan = plan_call(self.cli, &self.detection, &request.model, workdir.path(), instructions_path.as_deref());
+        let options = CallOptions { has_images, uses_own_plan: self.uses_own_plan };
+        let plan =
+            plan_call(self.cli, &self.detection, &request.model, workdir.path(), instructions_path.as_deref(), options);
         let stdin_text = self.deliver_prompt(&prompt, workdir.path())?;
         write_workdir_files(&plan, workdir.path())?;
         let mut child = self.spawn(&binary, &plan, workdir.path())?;
@@ -76,6 +93,7 @@ impl LocalCliModel {
             deadline: Instant::now() + self.timeout,
             timeout: self.timeout,
             stderr_tail: Some(stderr_tail),
+            suggests_own_plan: self.detection.plan_behind_gateway && !self.uses_own_plan,
             forced_tool: prompt.forced_tool,
             forced_tool_text: String::new(),
             is_done: false,
@@ -101,7 +119,8 @@ impl LocalCliModel {
     /// file in the working directory (then written there).
     fn deliver_prompt(&self, prompt: &CliPrompt, workdir: &std::path::Path) -> Result<String, LlmError> {
         match self.cli.adapter().prompt_delivery() {
-            PromptDelivery::Stdin => Ok(prompt.prompt.clone()),
+            PromptDelivery::Stdin if prompt.images.is_empty() => Ok(prompt.prompt.clone()),
+            PromptDelivery::Stdin => Ok(self.cli.adapter().stdin_with_images(&prompt.prompt, &prompt.images)),
             PromptDelivery::WorkdirRulesFile(file_name) => {
                 std::fs::write(workdir.join(file_name), &prompt.prompt)
                     .map_err(|error| LlmError::Config(format!("could not write the prompt file: {error}")))?;
@@ -191,6 +210,8 @@ struct CallState {
     deadline: Instant,
     timeout: Duration,
     stderr_tail: Option<JoinHandle<String>>,
+    /// A gateway of the CLI's settings answers although a plan is signed in: say so when its credit is out.
+    suggests_own_plan: bool,
     forced_tool: Option<String>,
     /// Answer text of a forced-tool request, turned into the tool call at the end.
     forced_tool_text: String,
@@ -231,9 +252,23 @@ impl CallState {
         }
     }
 
+    /// Points an out-of-credit gateway to the switch that uses the signed-in plan instead.
+    fn explain(&self, error: LlmError) -> LlmError {
+        match error {
+            LlmError::Quota(message) if self.suggests_own_plan => LlmError::Quota(format!(
+                "{message}. That is the gateway set in {name}'s own settings, not your {plan} plan: turn on \
+                 \"Use my {plan} plan\" at {name} in Connections to use the plan",
+                name = self.cli.display_name(),
+                plan = self.cli.plan_name()
+            )),
+            other => other,
+        }
+    }
+
     /// Ends the call with `error`, killing the process if it still runs.
     async fn fail(&mut self, error: LlmError) {
         let _kill_result = self.child.kill().await;
+        let error = self.explain(error);
         self.pending.push_back(Err(error));
         self.is_done = true;
     }
@@ -260,7 +295,10 @@ impl CallState {
         };
         match self.parser.finish(exited_successfully, &stderr) {
             Ok(deltas) => self.accept(deltas),
-            Err(error) => self.pending.push_back(Err(error)),
+            Err(error) => {
+                let error = self.explain(error);
+                self.pending.push_back(Err(error));
+            }
         }
         self.flush_forced_tool(None);
         self.is_done = true;

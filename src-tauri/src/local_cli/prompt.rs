@@ -9,6 +9,7 @@
 use graphrt_llm::{ChatRequest, ContentPart, LlmError, Message, ResponseFormat, Role, ToolChoice};
 
 use super::adapter::{InstructionsDelivery, PLAIN_TEXT_PREAMBLE};
+use super::images::{check_total_size, PromptImage};
 use super::LocalCli;
 
 /// What one CLI call sends.
@@ -18,6 +19,8 @@ pub struct CliPrompt {
     pub instructions: String,
     /// The prompt text written to the CLI's stdin.
     pub prompt: String,
+    /// Pictures of the conversation in order, for a CLI that takes them (none for the others).
+    pub images: Vec<PromptImage>,
     /// The tool a request forced, answered as a JSON object of its arguments.
     pub forced_tool: Option<String>,
 }
@@ -34,7 +37,7 @@ pub fn tool_calls_unsupported(cli: LocalCli) -> LlmError {
 ///
 /// # Errors
 /// `Config` for tools the model would have to call itself, tool results in the
-/// history, or images (none of which the CLIs take as plain text).
+/// history, images for a CLI that takes none, or pictures the CLI cannot read.
 pub fn prepare_prompt(cli: LocalCli, request: &ChatRequest) -> Result<CliPrompt, LlmError> {
     let forced_tool = forced_tool(cli, request)?;
     let mut instructions: Vec<String> = Vec::new();
@@ -63,7 +66,7 @@ pub fn prepare_prompt(cli: LocalCli, request: &ChatRequest) -> Result<CliPrompt,
             (instructions, text)
         }
     };
-    Ok(CliPrompt { instructions, prompt, forced_tool })
+    Ok(CliPrompt { instructions, prompt, images: prompt_images(cli, &conversation)?, forced_tool })
 }
 
 /// The one tool a request forces, if any; any other use of tools is a capability error.
@@ -82,13 +85,27 @@ fn check_message(cli: LocalCli, message: &Message) -> Result<(), LlmError> {
     if message.role == Role::Tool || !message.tool_calls.is_empty() {
         return Err(tool_calls_unsupported(cli));
     }
-    if message.content.iter().any(|part| !matches!(part, ContentPart::Text { .. })) {
+    if !cli.reads_images() && message.content.iter().any(|part| !matches!(part, ContentPart::Text { .. })) {
         return Err(LlmError::Config(format!(
             "{} (local CLI) can't read images — pick an API model for this step",
             cli.display_name()
         )));
     }
     Ok(())
+}
+
+/// Every picture of the conversation, checked.
+fn prompt_images(cli: LocalCli, conversation: &[&Message]) -> Result<Vec<PromptImage>, LlmError> {
+    let parts = conversation.iter().flat_map(|message| &message.content);
+    let images = parts
+        .filter_map(|part| match part {
+            ContentPart::Text { .. } => None,
+            ContentPart::Image { url, .. } => Some(PromptImage::from_data_url(cli, url)),
+            _ => Some(Err(LlmError::Config(format!("{} takes only text and pictures", cli.display_name())))),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    check_total_size(cli, &images)?;
+    Ok(images)
 }
 
 fn forced_tool_instruction(request: &ChatRequest, tool_name: &str) -> String {

@@ -382,10 +382,24 @@ pub async fn set_local_cli_enabled(
 /// "Check connection": one tiny prompt through the CLI (spends a little of the user's
 /// plan), so only when the user asks.
 #[crate::host::command]
-pub async fn check_local_cli(provider: ModelProvider) -> AppResult<LocalCliCheck> {
+pub async fn check_local_cli(state: State<'_, AppState>, provider: ModelProvider) -> AppResult<LocalCliCheck> {
     let cli = local_cli_of(provider)?;
-    let detection = run_blocking(move || Ok(local_cli::detect::cached(cli, false))).await?;
-    Ok(local_cli::check_connection(cli, detection).await)
+    let db = state.db.clone();
+    let (detection, uses_own_plan) =
+        run_blocking(move || Ok((local_cli::detect::cached(cli, false), local_cli::uses_own_plan(cli, &db)))).await?;
+    Ok(local_cli::check_connection(cli, detection, uses_own_plan).await)
+}
+
+/// Chooses the signed-in Claude plan over a gateway set in Claude Code's own settings, for the
+/// calls graphrt starts (or goes back to the gateway), and returns the provider's new status.
+#[crate::host::command]
+pub async fn set_local_cli_uses_own_plan(
+    state: State<'_, AppState>,
+    provider: ModelProvider,
+    uses_own_plan: bool,
+) -> AppResult<ProviderStatus> {
+    let (credentials, db) = (state.credentials.clone(), state.db.clone());
+    run_blocking(move || credentials::set_local_cli_uses_own_plan(&credentials, &db, provider, uses_own_plan)).await
 }
 
 /// Where Ollama is downloaded from.

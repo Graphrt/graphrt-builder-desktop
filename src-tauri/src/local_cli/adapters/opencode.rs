@@ -36,7 +36,7 @@ use std::time::Duration;
 use graphrt_llm::{ChatDelta, FinishReason, LlmError};
 use serde_json::Value as Json;
 
-use super::super::adapter::{CallPlan, CliAdapter, CliInfo, PLAIN_TEXT_PREAMBLE};
+use super::super::adapter::{CallOptions, CallPlan, CliAdapter, CliInfo, PLAIN_TEXT_PREAMBLE};
 use super::super::command::{explicit_model, is_valid_model_name};
 use super::super::detect::Detection;
 use super::super::parse::{
@@ -88,6 +88,7 @@ impl CliAdapter for OpenCodeAdapter {
         model: &str,
         _workdir: &Path,
         _instructions_path: Option<&Path>,
+        _options: CallOptions,
     ) -> CallPlan {
         let mut args: Vec<String> = ["run", "--format", "json", "--agent", AGENT_NAME].map(str::to_owned).to_vec();
         if detection.supports("--pure") {

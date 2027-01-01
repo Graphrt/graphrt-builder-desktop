@@ -34,7 +34,7 @@ use std::path::Path;
 use graphrt_llm::{ChatDelta, FinishReason, LlmError};
 use serde_json::Value as Json;
 
-use super::super::adapter::{named_models, CallPlan, CliAdapter, CliInfo};
+use super::super::adapter::{named_models, CallOptions, CallPlan, CliAdapter, CliInfo};
 use super::super::command::explicit_model;
 use super::super::detect::Detection;
 use super::super::parse::{
@@ -112,6 +112,7 @@ impl CliAdapter for CopilotAdapter {
         model: &str,
         _workdir: &Path,
         _instructions_path: Option<&Path>,
+        _options: CallOptions,
     ) -> CallPlan {
         let mut args: Vec<String> = ["--output-format", "json", "--no-color"].map(str::to_owned).to_vec();
         args.extend(DENIED_TOOL_KINDS.iter().map(|kind| format!("--deny-tool={kind}")));

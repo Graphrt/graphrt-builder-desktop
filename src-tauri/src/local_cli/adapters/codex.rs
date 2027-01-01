@@ -42,7 +42,7 @@ use std::time::Duration;
 use graphrt_llm::{ChatDelta, FinishReason, LlmError};
 use serde_json::Value as Json;
 
-use super::super::adapter::{CallPlan, CliAdapter, CliInfo};
+use super::super::adapter::{CallOptions, CallPlan, CliAdapter, CliInfo};
 use super::super::command::explicit_model;
 use super::super::detect::Detection;
 use super::super::parse::{
@@ -152,6 +152,7 @@ impl CliAdapter for CodexAdapter {
         model: &str,
         workdir: &Path,
         _instructions_path: Option<&Path>,
+        _options: CallOptions,
     ) -> CallPlan {
         let mut args: Vec<String> =
             ["exec", "--json", "--skip-git-repo-check", "--sandbox", "read-only", "--color", "never"]
