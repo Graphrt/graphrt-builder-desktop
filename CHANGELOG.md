@@ -20,6 +20,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ### Fixed
 
+- **The ids of your agents stay whole in guarded steps.** A step that stops on personal data (`pii_guard: block`) has phone and card numbers taken out of its text when the builder writes it. An agent or knowledge base whose random id held many digits was cut the same way, so the step could not find it and the draft was refused now and then. Real numbers, also next to an id, are still left out.
 - **A reached Claude limit is never taken for an answer.** The newer wordings (session, weekly and spend limit) are recognised as a limit of your plan, and a limit, sign-in or credit failure fails the step even when Claude Code's last message calls it a success. The error says in your language that the plan's limit is reached, the tool is not signed in, the gateway has no credit left, or the picture cannot be used.
 
 ## [0.4.16] - 2026-12-30
