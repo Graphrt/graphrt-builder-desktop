@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Security
+
+- **D-Bus library updated.** zbus, which the app uses on Linux for notifications and the check for an already running copy, had a flaw that could stop it from answering calls (RUSTSEC-2026-0752, published 31 December 2026). The app now uses zbus 5.19.3 and 6.12.0, which fix it.
+
 ## [0.4.16] - 2026-12-30
 
 On Ubuntu 26.04 "Restart to update" now opens graphrt again after the update is installed. The update to 0.4.16 itself still closes the window there when it starts from 0.4.15 or older, because the old version starts the new one: the update is installed, open graphrt once by hand, and later updates open it again by themselves. The D-Bus libraries the app uses on Linux are updated for two security advisories, and some texts about costs, error messages and Indonesian words are corrected.
