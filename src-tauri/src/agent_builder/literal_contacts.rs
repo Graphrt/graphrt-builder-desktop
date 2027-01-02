@@ -7,6 +7,7 @@
 //! literal is taken out of the text of each guarded step (the same shapes the guard stops on, see
 //! `block_checks::leave_out_rules`) and the steps keep reading the values from their own sources.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -31,6 +32,41 @@ static NUMBERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     .collect()
 });
 
+/// An id the app gives an agent (`agents/<id>`) or, without dashes, a knowledge base (`kb_<id>`): a random UUID, with its
+/// version and variant in place. Its digits can run long enough to look like a card, but it is nobody's number.
+static APP_ID: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|kb_[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15})\b",
+    )
+    .ok()
+});
+
+/// Where the ids of the app stand in `text`. One with digits only is taken for a number: a real id all but never is.
+fn app_ids(text: &str) -> Vec<Range<usize>> {
+    let Some(app_id) = APP_ID.as_ref() else { return Vec::new() };
+    app_id
+        .find_iter(text)
+        .filter(|id| id.as_str().trim_start_matches("kb_").contains(|character: char| character.is_ascii_lowercase()))
+        .map(|id| id.range())
+        .collect()
+}
+
+/// `text` without the numbers of a person, leaving the ids of the app whole.
+fn leave_numbers_out(text: &str) -> String {
+    let without_numbers = |part: &str| {
+        NUMBERS.iter().fold(part.to_owned(), |left, number| number.replace_all(&left, NUMBER_LEFT_OUT).into_owned())
+    };
+    let mut left = String::with_capacity(text.len());
+    let mut after_last_id = 0;
+    for id in app_ids(text) {
+        left.push_str(&without_numbers(&text[after_last_id..id.start]));
+        left.push_str(&text[id.clone()]);
+        after_last_id = id.end;
+    }
+    left.push_str(&without_numbers(&text[after_last_id..]));
+    left
+}
+
 fn is_guarded(node: &Json) -> bool {
     node.get("pii_guard").and_then(Json::as_str) == Some("block")
 }
@@ -40,9 +76,7 @@ fn leave_out(text: &str) -> Option<String> {
     if let Some(email) = EMAIL.as_ref() {
         left = email.replace_all(&left, EMAIL_LEFT_OUT).into_owned();
     }
-    for number in NUMBERS.iter() {
-        left = number.replace_all(&left, NUMBER_LEFT_OUT).into_owned();
-    }
+    left = leave_numbers_out(&left);
     (left != text).then_some(left)
 }
 
@@ -116,7 +150,7 @@ pub(super) fn contact_settings(settings_csv: &str) -> Vec<(String, &'static str)
             let (key, value) = (fields.first()?.trim().to_owned(), fields.get(1)?.trim().to_owned());
             let shape = if EMAIL.as_ref().is_some_and(|email| email.is_match(&value)) {
                 EMAIL_LEFT_OUT
-            } else if NUMBERS.iter().any(|number| number.is_match(&value)) {
+            } else if leave_numbers_out(&value) != value {
                 NUMBER_LEFT_OUT
             } else {
                 return None;
@@ -223,6 +257,67 @@ mod tests {
         assert_eq!(guarded.matches("[number left out]").count(), 2, "{guarded}");
         let open = flow("");
         assert_eq!(leave_literals_out(open.clone()), open);
+    }
+
+    /// Ids of agents whose digits run long enough, across the dashes, to look like a card or a NIK.
+    const IDS_WITH_LONG_DIGIT_RUNS: [&str; 4] = [
+        "b1f18186-8543-4561-a4b8-50b747151b71",
+        "ab14befe-43ef-4bd5-9328-68909128cc5d",
+        "92940360-0084-4bb2-8a05-3db30ba3e864",
+        "1aa87350-1705-4512-8e3d-768c86929495",
+    ];
+    /// A knowledge base id: the same kind of id without the dashes.
+    const KNOWLEDGE_ID: &str = "kb_9294036000844bb28a053db30ba3e864";
+
+    #[test]
+    fn a_guarded_step_keeps_the_ids_of_the_agents_and_the_knowledge_it_uses() {
+        for id in IDS_WITH_LONG_DIGIT_RUNS {
+            let flow = format!(
+                "version: \"1\"\nname: T\ngraph:\n  nodes:\n    - id: m\n      type: agent\n      pii_guard: block\n      tools: [agents/{id}]\n      dataset_ids: [{KNOWLEDGE_ID}]\n      prompt_template:\n      - role: system\n        text: Ask agents/{id} first\n  edges: []\n"
+            );
+            assert_eq!(leave_literals_out(flow.clone()), flow);
+        }
+    }
+
+    #[test]
+    fn a_number_next_to_an_id_is_still_left_out_and_the_id_stays() {
+        for id in IDS_WITH_LONG_DIGIT_RUNS {
+            for number in [
+                "+62 812 5550 0111",
+                "0812-5550-0111",
+                "4111 1111 1111 1111",
+                "3174051203900001",
+                "09.254.294.3-407.000",
+            ] {
+                let text = format!("{number} {id} {number}, agents/{id}:{number}");
+                let expected = format!("{NUMBER_LEFT_OUT} {id} {NUMBER_LEFT_OUT}, agents/{id}:{NUMBER_LEFT_OUT}");
+                assert_eq!(leave_out(&text), Some(expected), "{text}");
+            }
+            assert_eq!(leave_out(&format!("{id} ops@example.test")), Some(format!("{id} {EMAIL_LEFT_OUT}")));
+            assert_eq!(leave_out(&format!("{id}@example.test")), Some(EMAIL_LEFT_OUT.to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_number_inside_text_that_only_looks_like_an_id_is_left_out() {
+        for text in [
+            // Cut short, one group too many digits, only digits, and no version and variant of an id.
+            "b1f18186-8543-4561-a4b8",
+            "ab14befe-43ef-4bd5-9328-6890912811115",
+            "41111111-1111-4111-8111-111111111111",
+            "92940360-0084-0bb2-0a05-3db30ba3e864",
+            "order-4111111111111111-b",
+            "kb_4111111111111111",
+            "kb_41111111111141118111111111111111",
+        ] {
+            assert!(leave_out(text).is_some_and(|left| left.contains(NUMBER_LEFT_OUT)), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_setting_that_holds_an_id_is_not_a_contact() {
+        let table = format!("setting,value\nhelper,{}\nphone,0812-5550-0111\n", IDS_WITH_LONG_DIGIT_RUNS[0]);
+        assert_eq!(contact_settings(&table), [("phone".to_owned(), NUMBER_LEFT_OUT)]);
     }
 
     const WITH_SETTINGS: &str = "version: \"1\"\nname: T\ngraph:\n  nodes:\n    - id: app_settings\n      type: duckdb.query\n      tables:\n        settings:\n          path: config/settings.csv\n      sql: SELECT 1 AS facts\n    - id: m\n      type: llm\n      pii_guard: block\n      prompt_template:\n      - role: system\n        text: Send it to {{#app_settings.data.value.kirim_email_to#}} at {{#app_settings.data.value.jam_kirim#}}, limit {{#app_settings.data.value.limit#}}\n  edges: []\n";
