@@ -17,6 +17,15 @@
 //! answered in Indonesian. The language of an answer is graphrt's to say (the person's own words
 //! decide it), so the call clears that one setting; everything else of their setup stays.
 //!
+//! Pictures: with `--input-format stream-json`, stdin is one user message whose content is the
+//! prompt text and base64 `image` blocks, the shape of
+//! <https://code.claude.com/docs/en/agent-sdk/streaming-vs-single-mode>. No tool, file or path
+//! is involved: `--tools ""` stays, so Claude Code sees the picture and nothing else.
+//!
+//! Gateway: `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` in Claude Code's own settings win over
+//! the signed-in plan. When the person chose the plan in Connections, `--settings` empties those two
+//! for the call; their settings file is never read or written.
+//!
 //! Output (`stream-json`): one JSON event per line. Answer text comes from
 //! `stream_event` `text_delta`s (with `--include-partial-messages`) or else from
 //! `assistant` messages; the final `result` event carries usage, or the error
@@ -28,12 +37,13 @@ use std::sync::OnceLock;
 use graphrt_llm::{ChatDelta, FinishReason, LlmError};
 use serde_json::Value as Json;
 
-use super::super::adapter::{CallPlan, CliAdapter, CliInfo, InstructionsDelivery};
+use super::super::adapter::{CallOptions, CallPlan, CliAdapter, CliInfo, InstructionsDelivery};
 use super::super::command::explicit_model;
 use super::super::detect::Detection;
+use super::super::images::PromptImage;
 use super::super::parse::{
-    classify_failure, failure_text, json_text, parse_json_line, string_at, tool_use_refused, u64_at, usage_delta,
-    CliOutputParser,
+    classify_failure, failure_text, json_text, limit_reached, no_credit, not_signed_in, parse_json_line, string_at,
+    tool_use_refused, u64_at, usage_delta, CliOutputParser,
 };
 use super::super::process::QuickOutput;
 use super::super::{LocalCli, SignInState, CLI_DEFAULT_MODEL};
@@ -67,6 +77,9 @@ const CLAUDE_OPTIONAL_FLAGS: &[&str] = &[
 const SETTINGS_FLAG: &str = "--settings";
 /// Clears the person's "always answer in this language" setting for the call (see the module docs).
 const NO_FIXED_LANGUAGE: &str = r#"{"language":""}"#;
+/// [`NO_FIXED_LANGUAGE`] plus: no gateway, so the signed-in plan answers (see the module docs).
+const NO_FIXED_LANGUAGE_NO_GATEWAY: &str =
+    r#"{"language":"","env":{"ANTHROPIC_BASE_URL":"","ANTHROPIC_AUTH_TOKEN":""}}"#;
 
 /// Aliases every Claude Code version since 1.0 understands.
 const CLAUDE_BASE_ALIASES: [&str; 3] = ["sonnet", "opus", "haiku"];
@@ -84,6 +97,22 @@ impl CliAdapter for ClaudeCodeAdapter {
         parse_claude_auth_status(&output.stdout)
     }
 
+    fn plan_sign_in_args(&self) -> Option<&'static [&'static str]> {
+        Some(&["--settings", NO_FIXED_LANGUAGE_NO_GATEWAY, "auth", "status", "--json"])
+    }
+
+    fn is_plan_sign_in(&self, output: &QuickOutput) -> bool {
+        is_claude_plan_sign_in(&output.stdout)
+    }
+
+    fn reads_images(&self) -> bool {
+        true
+    }
+
+    fn stdin_with_images(&self, prompt: &str, images: &[PromptImage]) -> String {
+        user_message_line(prompt, images)
+    }
+
     fn model_aliases_from_help(&self, help: &str) -> Vec<String> {
         claude_model_aliases(help)
     }
@@ -98,13 +127,21 @@ impl CliAdapter for ClaudeCodeAdapter {
         model: &str,
         _workdir: &Path,
         instructions_path: Option<&Path>,
+        options: CallOptions,
     ) -> CallPlan {
         let mut args: Vec<String> =
             ["-p", "--output-format", "stream-json", "--verbose", "--tools", ""].map(str::to_owned).to_vec();
+        if options.has_images {
+            args.extend(["--input-format", "stream-json"].map(str::to_owned));
+        }
         args.extend(
             CLAUDE_OPTIONAL_FLAGS.iter().filter(|flag| detection.supports(flag)).map(|flag| (*flag).to_owned()),
         );
-        if detection.supports(SETTINGS_FLAG) {
+        if options.uses_own_plan {
+            // Passed even to a version that does not list the flag: failing is better than
+            // sending the call to the gateway the person switched off.
+            args.extend([SETTINGS_FLAG.to_owned(), NO_FIXED_LANGUAGE_NO_GATEWAY.to_owned()]);
+        } else if detection.supports(SETTINGS_FLAG) {
             args.extend([SETTINGS_FLAG.to_owned(), NO_FIXED_LANGUAGE.to_owned()]);
         }
         if let Some(model) = explicit_model(model) {
@@ -135,6 +172,34 @@ pub fn parse_claude_auth_status(stdout: &str) -> SignInState {
         Some(false) => SignInState::SignedOut,
         None => SignInState::Unknown,
     }
+}
+
+/// Whether `claude auth status --json` names a claude.ai plan sign-in (`authMethod`), not an API
+/// key or a gateway token. The rest of the output names the account and is not read.
+pub fn is_claude_plan_sign_in(stdout: &str) -> bool {
+    parse_claude_auth_status(stdout) == SignInState::SignedIn
+        && serde_json::from_str::<Json>(stdout.trim())
+            .is_ok_and(|status| status.get("authMethod").and_then(Json::as_str) == Some("claude.ai"))
+}
+
+/// One `--input-format stream-json` line: a user message with the prompt text, then the pictures.
+fn user_message_line(prompt: &str, images: &[PromptImage]) -> String {
+    let mut content = Vec::with_capacity(images.len() + 1);
+    if !prompt.trim().is_empty() {
+        content.push(serde_json::json!({"type": "text", "text": prompt}));
+    }
+    content.extend(images.iter().map(|image| {
+        serde_json::json!({
+            "type": "image",
+            "source": {"type": "base64", "media_type": image.media_type, "data": image.base64_data},
+        })
+    }));
+    let message = serde_json::json!({
+        "type": "user",
+        "message": {"role": "user", "content": content},
+        "parent_tool_use_id": null,
+    });
+    format!("{message}\n")
 }
 
 /// The quoted aliases in the `--model` description of `claude --help`
@@ -185,12 +250,22 @@ pub struct ClaudeStreamParser {
     saw_text_delta: bool,
     emitted_text: bool,
     finished: bool,
+    /// The `error` code of the last assistant message (`rate_limit`, `authentication_failed`,
+    /// `billing_error`, …) with its text: Claude Code writes an API failure as an answer.
+    reported_error: Option<(String, String)>,
 }
 
 impl ClaudeStreamParser {
     /// The parser of `cli`'s Claude-Code-style `stream-json` output.
     pub fn new(cli: LocalCli, refuses_tool_use: bool) -> Self {
-        Self { cli, refuses_tool_use, saw_text_delta: false, emitted_text: false, finished: false }
+        Self {
+            cli,
+            refuses_tool_use,
+            saw_text_delta: false,
+            emitted_text: false,
+            finished: false,
+            reported_error: None,
+        }
     }
 }
 
@@ -264,7 +339,11 @@ impl ClaudeStreamParser {
     fn assistant_deltas(&mut self, event: &Json) -> Result<Vec<ChatDelta>, LlmError> {
         let mut blocks = event.pointer("/message/content").and_then(Json::as_array).into_iter().flatten();
         blocks.try_for_each(|block| self.refuse_tool_use(block))?;
-        if self.saw_text_delta || event.get("error").is_some_and(|error| !error.is_null()) {
+        self.reported_error = event.get("error").filter(|error| !error.is_null()).map(|error| {
+            let text = event.pointer("/message/content/0/text").and_then(Json::as_str).unwrap_or_default();
+            (error.as_str().unwrap_or_default().to_owned(), text.to_owned())
+        });
+        if self.saw_text_delta || self.reported_error.is_some() {
             return Ok(Vec::new());
         }
         let blocks = event.pointer("/message/content").and_then(Json::as_array).into_iter().flatten();
@@ -282,6 +361,11 @@ impl ClaudeStreamParser {
         self.finished = true;
         let is_error = event.get("is_error").and_then(Json::as_bool).unwrap_or(false)
             || event.get("subtype").and_then(Json::as_str).is_some_and(|subtype| subtype != "success");
+        // A limit, sign-in or credit failure is never an answer, even in a result that says "success".
+        if let Some((code, text)) = self.reported_error.take() {
+            let text = if text.is_empty() { claude_error_text(event) } else { text };
+            return Err(failure_of_code(self.cli, &code, &text));
+        }
         if is_error {
             return Err(classify_failure(self.cli, &claude_error_text(event)));
         }
@@ -303,6 +387,16 @@ impl ClaudeStreamParser {
         };
         deltas.push(ChatDelta::Finish(finish));
         Ok(deltas)
+    }
+}
+
+/// The failure of an assistant message's `error` code; codes without their own meaning go by the text.
+fn failure_of_code(cli: LocalCli, code: &str, text: &str) -> LlmError {
+    match code {
+        "authentication_failed" => not_signed_in(cli, text),
+        "rate_limit" => limit_reached(cli, text),
+        "billing_error" => no_credit(cli, text),
+        _ => classify_failure(cli, text),
     }
 }
 

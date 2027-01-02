@@ -32,6 +32,9 @@ pub struct Detection {
     /// Why the found binary does not work, in plain words (its `--version` failed).
     pub problem: Option<String>,
     pub sign_in: SignInState,
+    /// The CLI's own settings send calls to a gateway or token account, and without them a
+    /// plan is signed in (Claude Code; found with its status command, no settings file is read).
+    pub plan_behind_gateway: bool,
     /// `PATH` for the CLI's process (npm-installed CLIs need `node` from it).
     pub child_path: Option<OsString>,
     /// Every `--flag` the CLI's help lists (Claude Code: `claude --help`; Codex: `codex exec --help`).
@@ -110,7 +113,7 @@ pub fn detect(cli: LocalCli, locator: &Locator) -> Detection {
         }
         let version_output = run_quick(&binary, &["--version"], path_env, QUICK_COMMAND_TIMEOUT);
         let (version, problem) = read_version(&file_name, version_output.as_ref());
-        let sign_in = read_sign_in(cli, &binary, path_env);
+        let (sign_in, plan_behind_gateway) = read_sign_in(cli, &binary, path_env);
         let model_aliases = adapter.model_aliases_from_help(&help);
         return Detection {
             flags: help_flags(&help),
@@ -118,6 +121,7 @@ pub fn detect(cli: LocalCli, locator: &Locator) -> Detection {
             version,
             problem,
             sign_in,
+            plan_behind_gateway,
             child_path,
             model_aliases,
         };
@@ -311,14 +315,17 @@ pub fn help_flags(help: &str) -> BTreeSet<String> {
     flag.find_iter(help).map(|found| found.as_str().to_owned()).collect()
 }
 
-/// The CLI's own sign-in status command; anything unreadable (or no such command) is `Unknown`.
-fn read_sign_in(cli: LocalCli, binary: &Path, path_env: Option<&OsStr>) -> SignInState {
+/// The CLI's own sign-in status command (anything unreadable, or no such command, is `Unknown`),
+/// and whether a plan is signed in behind a gateway of the CLI's own settings.
+fn read_sign_in(cli: LocalCli, binary: &Path, path_env: Option<&OsStr>) -> (SignInState, bool) {
     let adapter = cli.adapter();
-    let Some(args) = adapter.sign_in_args() else {
-        return SignInState::Unknown;
+    let status = |args: &[&str]| run_quick(binary, args, path_env, QUICK_COMMAND_TIMEOUT);
+    let Some(output) = adapter.sign_in_args().and_then(status) else {
+        return (SignInState::Unknown, false);
     };
-    match run_quick(binary, args, path_env, QUICK_COMMAND_TIMEOUT) {
-        Some(output) => adapter.parse_sign_in(&output),
-        None => SignInState::Unknown,
-    }
+    let sign_in = adapter.parse_sign_in(&output);
+    let may_use_gateway = sign_in == SignInState::SignedIn && !adapter.is_plan_sign_in(&output);
+    let plan_behind_gateway = may_use_gateway
+        && adapter.plan_sign_in_args().and_then(status).is_some_and(|output| adapter.is_plan_sign_in(&output));
+    (sign_in, plan_behind_gateway)
 }

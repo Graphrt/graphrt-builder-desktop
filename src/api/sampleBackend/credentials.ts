@@ -46,6 +46,8 @@ interface SampleCredentialsState {
   savedSecrets: Map<string, SampleSavedSecret>
   /** Local CLIs the user turned on in graphrt. */
   enabledLocalClis: Set<LocalCliProvider>
+  /** Claude Code calls skip the gateway of its own settings. */
+  usesClaudePlan: boolean
   welcomeChoice: WelcomeChoice | null
   /** The connected Azure OpenAI resource (its key is dropped, as for the other providers). */
   azureOpenai: AzureOpenAiSettings | null
@@ -69,6 +71,7 @@ function createInitialState(): SampleCredentialsState {
     configuredSecretNames: new Set<string>(['GOOGLE_PLACES_API_KEY']),
     savedSecrets: new Map<string, SampleSavedSecret>(),
     enabledLocalClis: new Set<LocalCliProvider>(),
+    usesClaudePlan: false,
     welcomeChoice: null,
     azureOpenai: null,
     bedrock: null,
@@ -76,7 +79,7 @@ function createInitialState(): SampleCredentialsState {
 }
 
 /** What the preview "detects": Claude Code installed and signed in, Gemini CLI installed, the others not installed. */
-const sampleLocalCliDetections: Record<LocalCliProvider, Omit<LocalCliStatus, 'enabled'>> = {
+const sampleLocalCliDetections: Record<LocalCliProvider, Omit<LocalCliStatus, 'enabled' | 'planBehindGateway' | 'usesOwnPlan'>> = {
   'claude-code-cli': {
     installed: true,
     version: '2.1.330 (Claude Code)',
@@ -143,7 +146,7 @@ function isLocalCli(provider: ModelProvider): provider is LocalCliProvider {
 }
 
 function readLocalCliStatus(provider: LocalCliProvider): LocalCliStatus {
-  return { ...sampleLocalCliDetections[provider], enabled: credentialsState.enabledLocalClis.has(provider) }
+  return { ...sampleLocalCliDetections[provider], enabled: credentialsState.enabledLocalClis.has(provider), ...(provider === 'claude-code-cli' && credentialsState.usesClaudePlan ? { usesOwnPlan: true } : {}) }
 }
 
 function isLocalCliUsable(provider: LocalCliProvider): boolean {
@@ -302,6 +305,12 @@ function storeLocalCliEnabled(provider: ModelProvider, enabled: boolean): Provid
 }
 
 /** Pretends to run one tiny prompt: answers when the CLI is turned on and installed. */
+function storeUsesOwnPlan(provider: LocalCliProvider, usesOwnPlan: boolean): ProviderStatus {
+  if (provider !== 'claude-code-cli') throw new BackendError('invalid_input', `${provider} has no gateway setting`)
+  credentialsState.usesClaudePlan = usesOwnPlan
+  return readLocalCliProviderStatus(provider)
+}
+
 function checkSampleLocalCli(provider: LocalCliProvider): LocalCliCheckResult {
   const shortName = localCliShortNames[provider]
   if (!sampleLocalCliDetections[provider].installed) return { ok: false, message: `${shortName} is not installed on this computer` }
@@ -505,6 +514,8 @@ export const sampleCredentialsBackend = {
   listProviderStatuses: (_refresh = false): Promise<ProviderStatus[]> => respondWith(listStatuses),
   setLocalCliEnabled: (provider: LocalCliProvider, enabled: boolean): Promise<ProviderStatus> =>
     respondWith(() => storeLocalCliEnabled(provider, enabled)),
+
+  setLocalCliUsesOwnPlan: (provider: LocalCliProvider, usesOwnPlan: boolean): Promise<ProviderStatus> => respondWith(() => storeUsesOwnPlan(provider, usesOwnPlan)),
   /** The browser preview shows Ollama as running with two models, like the rest of the sample data. */
   checkOllama: (): Promise<OllamaCheck> => respondWith(() => ({ state: 'running', baseUrl: credentialsState.ollamaBaseUrl, models: ['llama3.2', 'qwen2.5:14b'] })),
   checkLocalCli: (provider: LocalCliProvider): Promise<LocalCliCheckResult> => respondWith(() => checkSampleLocalCli(provider)),

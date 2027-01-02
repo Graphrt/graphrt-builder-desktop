@@ -1,9 +1,9 @@
 import { useState } from 'react'
-import { checkLocalCli, listProviderStatuses, setDefaultModel, setLocalCliEnabled } from '@/api/credentials'
+import { checkLocalCli, listProviderStatuses, setDefaultModel, setLocalCliEnabled, setLocalCliUsesOwnPlan } from '@/api/credentials'
 import type { AvailableModel } from '@/api/modelCatalogTypes'
 import type { LocalCliCheckResult, LocalCliProvider, LocalCliStatus, ModelChoice } from '@/api/types'
 import { InstallPageLink } from '@/components/InstallPageLink'
-import { Badge, Button, joinClassNames, StatusDot, type BadgeTone, type StatusDotTone, ModelProviderLogo, Select } from '@/components/ui'
+import { Badge, Button, joinClassNames, StatusDot, type BadgeTone, type StatusDotTone, ModelProviderLogo, Select, Switch } from '@/components/ui'
 import { describeLocalCliUsageNote, localCliDefaultModelName, localCliShortNames } from '@/lib/settings'
 import { describeError } from '@/lib/agentDisplay'
 import { describeLocalCliDetection, describeLocalCliSignIn, type LocalCliHintTone } from '@/lib/localCliDisplay'
@@ -12,7 +12,7 @@ import { cardStateClassNames, ConnectionCardFooter, statusBadgeTones } from './C
 import type { ModelConnection } from './modelConnections'
 import { messages } from '@/i18n'
 
-type CardAction = 'turnOn' | 'turnOff' | 'makeDefault' | 'check' | 'detect' | 'pickModel'
+type CardAction = 'turnOn' | 'turnOff' | 'makeDefault' | 'check' | 'detect' | 'pickModel' | 'account'
 
 interface LocalCliCardProps {
   connection: ModelConnection
@@ -103,6 +103,11 @@ export function LocalCliCard({ connection, provider, localCli, defaultModel, mod
     await listProviderStatuses(true)
     await onChanged()
   })
+  const changeAccount = (usesOwnPlan: boolean) => runAction('account', messages().connections.couldNotChangeTheAccount, async () => {
+    setCheckResult(null)
+    await setLocalCliUsesOwnPlan(provider, usesOwnPlan)
+    await onChanged()
+  })
   const pickModel = (modelName: string) => {
     if (!isDefault) return setPickedModelName(modelName)
     void runAction('pickModel', messages().connections.couldNotChangeTheModel, async () => {
@@ -136,6 +141,15 @@ export function LocalCliCard({ connection, provider, localCli, defaultModel, mod
         </p>
       )}
       <p className="m-0 text-[12px] leading-normal text-muted">{describeLocalCliUsageNote(provider)}</p>
+      {(localCli.planBehindGateway || localCli.usesOwnPlan) && (
+        <div className="flex flex-col gap-1 rounded-lg border border-line px-2.5 py-2">
+          <span className="flex items-start justify-between gap-3 text-[13px] font-medium text-ink-2">
+            {messages().connections.useMyClaudePlan}
+            <Switch checked={localCli.usesOwnPlan ?? false} onChange={(usesOwnPlan) => void changeAccount(usesOwnPlan)} ariaLabel={messages().connections.useMyClaudePlan} disabled={busyAction !== null} />
+          </span>
+          <span className="text-[12px] leading-normal text-muted">{localCli.usesOwnPlan ? messages().connections.callsGoToPlan : messages().connections.callsGoToGateway}</span>
+        </div>
+      )}
       {isOn && (
         <label className="flex flex-col gap-1 text-[12px] font-medium text-ink-2">
           {isDefault ? messages().connections.modelNewAgentsUse : messages().connections.model}

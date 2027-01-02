@@ -88,6 +88,22 @@ export const errorHelp = defineMessages(
         headline: 'The AI model could not handle this request',
         nextStep: 'Try again. If it keeps happening, choose another model in Connections.',
       },
+      pictureRefused: {
+        headline: 'The AI model cannot use this picture',
+        nextStep: 'Use a JPEG, PNG, GIF or WebP picture that is not too large. The message below says what is wrong with this one.',
+      },
+      planLimit: {
+        headline: 'The limit of your AI plan is reached',
+        nextStep: 'Nothing was read in this step. Wait until your plan’s limit resets, then run it again, or pick another model in Connections.',
+      },
+      toolSignedOut: {
+        headline: 'The AI tool on this computer is not signed in',
+        nextStep: 'Sign in to it in Terminal as the message below says, then run it again.',
+      },
+      gatewayCredit: {
+        headline: 'The gateway set in Claude Code has no credit left',
+        nextStep: 'To use your Claude plan instead, turn on “Use my Claude plan” at Claude Code in Connections, then run it again.',
+      },
       modelClosed: {
         headline: 'The maker of this AI model shut it down',
         nextStep: 'Open the agent and switch its steps to the suggested model with one click, then run it again.',
@@ -203,6 +219,22 @@ export const errorHelp = defineMessages(
       modelRefused: {
         headline: 'Model AI tidak bisa memproses permintaan ini',
         nextStep: 'Coba lagi. Kalau terus terjadi, pilih model lain di Koneksi.',
+      },
+      pictureRefused: {
+        headline: 'Model AI tidak bisa memakai gambar ini',
+        nextStep: 'Pakai gambar JPEG, PNG, GIF, atau WebP yang tidak terlalu besar. Pesan di bawah menjelaskan masalah gambar ini.',
+      },
+      planLimit: {
+        headline: 'Batas paket AI kamu sudah tercapai',
+        nextStep: 'Langkah ini tidak membaca apa pun. Tunggu sampai batas paketmu dibuka lagi, lalu jalankan lagi, atau pilih model lain di Koneksi.',
+      },
+      toolSignedOut: {
+        headline: 'Alat AI di komputer ini belum login',
+        nextStep: 'Login lewat Terminal seperti pada pesan di bawah, lalu jalankan lagi.',
+      },
+      gatewayCredit: {
+        headline: 'Kredit gateway yang diatur di Claude Code habis',
+        nextStep: 'Untuk memakai paket Claude kamu, nyalakan “Pakai paket Claude saya” di Claude Code pada Koneksi, lalu jalankan lagi.',
       },
       modelClosed: {
         headline: 'Pembuat model AI ini sudah menutupnya',

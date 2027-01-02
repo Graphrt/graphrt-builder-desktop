@@ -2724,12 +2724,12 @@ fn validate_draft_waiving(
             &builder.choice.name,
         ));
     }
-    // Local CLI providers answer text only: no tool-calling agent steps, no images.
+    // Local CLI providers cannot call tools, and only Claude Code takes images.
     let capability_gaps = kept(flow::find_local_cli_capability_gaps(flow_yaml), &mut compile_error).unwrap_or_default();
     if !capability_gaps.is_empty() {
         findings.push(format!(
-            "{}. Local CLI providers cannot call tools or read images: use an `llm` step instead of an `agent` \
-             step with tools, or give that step a provider with an API key",
+            "{}. Local CLI providers cannot call tools, and only Claude Code reads images: use an `llm` step instead \
+             of an `agent` step with tools, or give that step a provider with an API key",
             capability_gaps.join("; ")
         ));
     }

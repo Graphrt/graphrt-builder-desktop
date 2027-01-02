@@ -125,7 +125,7 @@ export function humanizeRunError(rawError: string, stepDetail: string | null = n
   const itemIndex = itemMatch ? Number(itemMatch[1]) : null
   const message = rawError.replace(itemPrefixPattern, '').replace(loopPrefixPattern, '').replace(typePrefixPattern, '').trim()
   const host = extractErrorHost(rawError, stepDetail)
-  const help = closedModel ? explainClosedModel(closedModel) : explainErrorKind(errorType)
+  const help = closedModel ? explainClosedModel(closedModel) : explainErrorKind(errorType, rawError)
   // Which model was shut down, since when and what to switch to, in the app's language.
   if (closedModel && help) return { summary: help.headline, raw: rawError, itemIndex, help }
   // A known network or HTTP problem names the host, so it beats the kind's general sentence.

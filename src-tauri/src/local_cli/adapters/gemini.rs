@@ -36,7 +36,7 @@ use std::path::Path;
 use graphrt_llm::{ChatDelta, FinishReason, LlmError};
 use serde_json::Value as Json;
 
-use super::super::adapter::{named_models, CallPlan, CliAdapter, CliInfo, InstructionsDelivery};
+use super::super::adapter::{named_models, CallOptions, CallPlan, CliAdapter, CliInfo, InstructionsDelivery};
 use super::super::command::explicit_model;
 use super::super::detect::Detection;
 use super::super::parse::{
@@ -94,6 +94,7 @@ impl CliAdapter for GeminiCliAdapter {
         model: &str,
         workdir: &Path,
         instructions_path: Option<&Path>,
+        _options: CallOptions,
     ) -> CallPlan {
         let policy_path = workdir.join(POLICY_FILE_NAME);
         let mut args: Vec<String> =

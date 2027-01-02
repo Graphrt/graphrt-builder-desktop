@@ -13,6 +13,15 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 - **D-Bus library updated.** zbus, which the app uses on Linux for notifications and the check for an already running copy, had a flaw that could stop it from answering calls (RUSTSEC-2026-0752, published 31 December 2026). The app now uses zbus 5.19.3 and 6.12.0, which fix it.
 
+### Added
+
+- **Claude Code reads pictures.** An **Ask a model** step with images turned on can now use Claude Code on this computer, also with structured output. The pictures go to Claude Code inside the prompt: it still gets no tool, no file and no command. It takes JPEG, PNG, GIF and WebP, about 6.8 MB per call, and needs a Claude Code version with `--input-format`. The other AI tools on this computer still refuse images.
+- **Use your Claude plan when Claude Code is set to a gateway.** When Claude Code's own settings send its calls to a gateway and a Claude plan is signed in too, its card in Connections says so and offers **Use my Claude plan, not the gateway set in Claude Code** (Indonesian "Pakai paket Claude saya, bukan gateway yang diatur di Claude Code"). It is off until you turn it on, applies only to calls this app starts, and leaves Claude Code's settings file alone.
+
+### Fixed
+
+- **A reached Claude limit is never taken for an answer.** The newer wordings (session, weekly and spend limit) are recognised as a limit of your plan, and a limit, sign-in or credit failure fails the step even when Claude Code's last message calls it a success. The error says in your language that the plan's limit is reached, the tool is not signed in, the gateway has no credit left, or the picture cannot be used.
+
 ## [0.4.16] - 2026-12-30
 
 On Ubuntu 26.04 "Restart to update" now opens graphrt again after the update is installed. The update to 0.4.16 itself still closes the window there when it starts from 0.4.15 or older, because the old version starts the new one: the update is installed, open graphrt once by hand, and later updates open it again by themselves. The D-Bus libraries the app uses on Linux are updated for two security advisories, and some texts about costs, error messages and Indonesian words are corrected.

@@ -10,6 +10,7 @@ use std::path::Path;
 
 use graphrt_llm::{ChatDelta, ChatRequest, FinishReason, LlmError, Message, ToolChoice};
 
+use super::adapter::CallOptions;
 use super::adapters::{self, CURSOR_FIXED_REQUEST, GEMINI_POLICY_FILE_NAME, QWEN_EXCLUDED_TOOLS};
 use super::capability::capability_gap;
 use super::command::{self, build_args};
@@ -123,6 +124,7 @@ fn gemini_command_line_denies_every_tool_and_reads_stdin() {
         "flash",
         workdir,
         Some(Path::new("/tmp/w/instructions.txt")),
+        CallOptions::default(),
     );
     assert_eq!(
         plan.args,
@@ -151,7 +153,8 @@ fn gemini_command_line_denies_every_tool_and_reads_stdin() {
 #[test]
 fn cursor_command_line_is_ask_mode_with_a_fixed_request() {
     let detection = detection_with_flags(&["--stream-partial-output", "--mode", "--trust", "--workspace"]);
-    let plan = command::plan_call(LocalCli::CursorCli, &detection, "gpt-5", Path::new("/tmp/w"), None);
+    let plan =
+        command::plan_call(LocalCli::CursorCli, &detection, "gpt-5", Path::new("/tmp/w"), None, CallOptions::default());
     assert_eq!(
         plan.args,
         strings(&[
@@ -229,6 +232,7 @@ fn opencode_command_line_runs_a_text_only_agent() {
         "anthropic/claude-sonnet-5-5",
         Path::new("/tmp/w"),
         None,
+        CallOptions::default(),
     );
     assert_eq!(
         plan.args,
@@ -267,6 +271,7 @@ fn qwen_command_line_excludes_tools_and_records_nothing() {
         "qwen3-coder-plus",
         Path::new("/tmp/w"),
         Some(Path::new("/tmp/w/instructions.txt")),
+        CallOptions::default(),
     );
     assert_eq!(
         plan.args,
@@ -529,7 +534,7 @@ mod fake_binaries {
         for cli in NEW_CLIS {
             let detection = detect::detect(cli, &locator_for(empty_dir.path()));
             assert_eq!(detection, Detection::default(), "{}", cli.display_name());
-            let status = status_from(cli, false, &detection);
+            let status = status_from(cli, false, false, &detection);
             assert!(!status.installed && !status.enabled);
             assert_eq!(status.install_url, cli.install_url());
         }

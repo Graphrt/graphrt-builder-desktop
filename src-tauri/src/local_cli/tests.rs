@@ -263,10 +263,158 @@ fn capability_gaps_name_agent_steps_with_tools_and_images() {
 fn flows_report_capability_gaps_by_step_title() {
     let flow_yaml = include_str!("../../fixtures/flows/simple_answer.yaml").replace(
         "      type: llm\n      title: Answer the question\n      model:\n        provider: openai\n        name: gpt-4o-mini\n",
-        "      type: llm\n      title: Answer the question\n      vision: { enabled: true }\n      model:\n        provider: claude-code-cli\n        name: default\n",
+        "      type: llm\n      title: Answer the question\n      vision: { enabled: true }\n      model:\n        provider: codex-cli\n        name: default\n",
     );
     let gaps = crate::flow::find_local_cli_capability_gaps(&flow_yaml).unwrap();
-    assert_eq!(gaps, ["Answer the question uses Claude Code (on this computer), which can't read images: pick an API model for this step"]);
+    assert_eq!(
+        gaps,
+        ["Answer the question uses Codex (on this computer), which can't read images: pick an API model for this step"]
+    );
+    let on_claude = flow_yaml.replace("codex-cli", "claude-code-cli");
+    assert!(crate::flow::find_local_cli_capability_gaps(&on_claude).unwrap().is_empty(), "Claude Code reads images");
+}
+
+// ---- Pictures (Claude Code only) ----
+
+fn picture_request(urls: &[&str]) -> ChatRequest {
+    let mut message = Message::user("Read the signs");
+    message
+        .content
+        .extend(urls.iter().map(|url| graphrt_llm::ContentPart::Image { url: (*url).to_owned(), detail: None }));
+    ChatRequest::new("default", vec![Message::system("You read signs."), message])
+}
+
+#[test]
+fn pictures_reach_claude_code_as_base64_blocks_of_one_user_message() {
+    let request = picture_request(&["data:image/png;base64,QUJD", "data:image/jpg;base64,REVG"]);
+    let prompt = prepare_prompt(LocalCli::ClaudeCode, &request).unwrap();
+    assert_eq!(prompt.prompt, "Read the signs");
+    let stdin = LocalCli::ClaudeCode.adapter().stdin_with_images(&prompt.prompt, &prompt.images);
+    assert_eq!(stdin.matches('\n').count(), 1, "one line, one message: {stdin}");
+    let line: serde_json::Value = serde_json::from_str(&stdin).unwrap();
+    assert_eq!(
+        line,
+        serde_json::json!({
+            "type": "user",
+            "message": {"role": "user", "content": [
+                {"type": "text", "text": "Read the signs"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "QUJD"}},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "REVG"}},
+            ]},
+            "parent_tool_use_id": null,
+        })
+    );
+}
+
+#[test]
+fn pictures_claude_code_cannot_read_are_clear_errors() {
+    let too_large = format!("data:image/png;base64,{}", "A".repeat(super::images::MAX_ENCODED_BYTES + 1));
+    for (url, reason) in [
+        ("data:image/tiff;base64,QUJD", "its type is `image/tiff`. Use JPEG, PNG, GIF or WebP"),
+        ("data:image/png;base64,", "the file is empty"),
+        ("https://example.com/a.png", "it is a web address, not a file"),
+        (too_large.as_str(), "6.8 MB in one call is too large"),
+    ] {
+        let error = prepare_prompt(LocalCli::ClaudeCode, &picture_request(&[url])).unwrap_err();
+        let LlmError::Config(message) = &error else { panic!("{error:?}") };
+        // `errorHelp.ts` recognises this wording.
+        assert!(message.starts_with("Claude Code can't read this picture: "), "{message}");
+        assert!(message.contains(reason), "{message}");
+    }
+}
+
+#[test]
+fn the_other_clis_keep_refusing_pictures() {
+    for cli in LocalCli::ALL.into_iter().filter(|cli| *cli != LocalCli::ClaudeCode) {
+        assert!(!cli.reads_images());
+        let error = prepare_prompt(cli, &picture_request(&["data:image/png;base64,QUJD"])).unwrap_err();
+        let expected =
+            format!("{} (local CLI) can't read images — pick an API model for this step", cli.display_name());
+        assert_eq!(error, LlmError::Config(expected));
+    }
+}
+
+#[test]
+fn a_call_with_pictures_still_has_no_tools() {
+    let detection = detection_with_flags(None, &["--safe-mode", "--input-format", "--settings"]);
+    let options = super::adapter::CallOptions { has_images: true, uses_own_plan: false };
+    let plan =
+        super::command::plan_call(LocalCli::ClaudeCode, &detection, "sonnet", Path::new("/tmp/w"), None, options);
+    let pairs: Vec<&[String]> = plan.args.windows(2).collect();
+    assert!(pairs.iter().any(|pair| pair == &["--input-format", "stream-json"]), "{:?}", plan.args);
+    assert!(pairs.iter().any(|pair| pair == &["--tools", ""]), "{:?}", plan.args);
+    assert!(plan.files.is_empty() && plan.env.is_empty(), "the picture is not put in a file");
+}
+
+// ---- Limits, credit and the plan behind a gateway ----
+
+fn claude_failure(code: &str, text: &str, is_error: bool) -> String {
+    let assistant = serde_json::json!({
+        "type": "assistant", "error": code, "message": {"content": [{"type": "text", "text": text}]},
+    });
+    let result = serde_json::json!({"type": "result", "subtype": "success", "is_error": is_error, "result": text});
+    format!("{assistant}\n{result}\n")
+}
+
+#[test]
+fn a_reached_limit_is_never_an_answer() {
+    for text in ["You've hit your session limit · resets 3pm", "You've hit your weekly limit · resets Mon 9am"] {
+        // Even when the result itself does not say it failed.
+        for is_error in [true, false] {
+            let error = parse_all(LocalCli::ClaudeCode, &claude_failure("rate_limit", text, is_error)).unwrap_err();
+            assert!(
+                matches!(error, LlmError::RateLimit { ref message, .. }
+                    if message.contains("reached a limit of your Claude plan") && message.contains("resets")),
+                "{error:?}"
+            );
+        }
+        // A result without the assistant message goes by its text.
+        let error = classify_failure(LocalCli::ClaudeCode, text);
+        assert!(matches!(error, LlmError::RateLimit { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn a_limit_after_half_an_answer_fails_the_call() {
+    let delta = r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"{\"shops\": ["}}}"#;
+    let output = format!("{delta}\n{}", claude_failure("rate_limit", "You've hit your session limit", true));
+    let error = parse_all(LocalCli::ClaudeCode, &output).unwrap_err();
+    assert!(matches!(error, LlmError::RateLimit { .. }), "{error:?}");
+}
+
+#[test]
+fn a_failure_claude_code_recovered_from_does_not_end_the_call() {
+    let failed = claude_failure("server_error", "API Error", true).lines().next().unwrap().to_owned();
+    let deltas = parse_all(LocalCli::ClaudeCode, &format!("{failed}\n{CLAUDE_STREAM_NO_PARTIAL}")).unwrap();
+    assert!(text_of(&deltas).contains("Bandung"));
+}
+
+/// The setting is the person's choice, so it is passed whatever the version lists.
+#[test]
+fn the_claude_plan_choice_empties_the_gateway_for_the_call_only() {
+    let args = |uses_own_plan: bool| {
+        let detection = detection_with_flags(None, &["--settings"]);
+        let options = super::adapter::CallOptions { has_images: false, uses_own_plan };
+        super::command::plan_call(LocalCli::ClaudeCode, &detection, "default", Path::new("/tmp/w"), None, options).args
+    };
+    let settings_of = |args: Vec<String>| {
+        let position = args.iter().position(|argument| argument == "--settings").unwrap();
+        serde_json::from_str::<serde_json::Value>(&args[position + 1]).unwrap()
+    };
+    assert_eq!(settings_of(args(false)), serde_json::json!({"language": ""}), "off: as the person set it up");
+    assert_eq!(
+        settings_of(args(true)),
+        serde_json::json!({"language": "", "env": {"ANTHROPIC_BASE_URL": "", "ANTHROPIC_AUTH_TOKEN": ""}})
+    );
+}
+
+#[test]
+fn the_claude_plan_choice_is_off_until_turned_on_and_only_for_claude_code() {
+    let db = crate::storage::Database::open_in_memory().unwrap();
+    assert!(!uses_own_plan(LocalCli::ClaudeCode, &db));
+    db.set_setting(CLAUDE_USE_PLAN_SETTING, "true").unwrap();
+    assert!(uses_own_plan(LocalCli::ClaudeCode, &db));
+    assert!(!uses_own_plan(LocalCli::Codex, &db));
 }
 
 // ---- Command lines ----
@@ -536,7 +684,7 @@ esac"#;
         assert_eq!(codex.version, None);
         let problem = codex.problem.clone().unwrap();
         assert_eq!(problem, "Found, but it does not start. Run `codex --version` in Terminal to see why");
-        let status = super::super::status_from(LocalCli::Codex, false, &codex);
+        let status = super::super::status_from(LocalCli::Codex, false, false, &codex);
         assert!(status.installed && status.version.is_none() && status.problem.as_deref() == Some(problem.as_str()));
     }
 
@@ -603,6 +751,67 @@ esac"#;
         let workdir = PathBuf::from(std::fs::read_to_string(dir.path().join("cwd.txt")).unwrap().trim());
         assert!(workdir.file_name().unwrap().to_string_lossy().starts_with("graphrt-cli-"), "{workdir:?}");
         assert!(!workdir.exists(), "the throwaway working folder is removed after the call");
+    }
+
+    #[tokio::test]
+    async fn a_picture_goes_through_stdin_and_needs_a_version_that_takes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = recording_cli(dir.path(), "claude", CLAUDE_STREAM_NO_PARTIAL);
+        let request = picture_request(&["data:image/png;base64,QUJD"]);
+        let model = |flags: &[&str]| {
+            LocalCliModel::new(LocalCli::ClaudeCode, Arc::new(detection_with_flags(Some(binary.clone()), flags)))
+        };
+        let error = collect_reply(&model(&[]), request.clone()).await.unwrap_err();
+        assert!(error.to_string().contains("too old to read pictures"), "{error}");
+        assert!(!dir.path().join("args.txt").exists(), "the old version is not called");
+
+        let response = collect_reply(&model(&["--input-format"]), request).await.unwrap();
+        assert!(response.text.contains("Bandung"));
+        let args = std::fs::read_to_string(dir.path().join("args.txt")).unwrap();
+        assert!(args.contains("[--input-format]\n[stream-json]") && args.contains("[--tools]\n[]\n"), "{args}");
+        assert!(!args.contains("QUJD"), "{args}");
+        let stdin = std::fs::read_to_string(dir.path().join("stdin.txt")).unwrap();
+        assert!(stdin.contains(r#""data":"QUJD""#), "{stdin}");
+    }
+
+    /// Signed in with a gateway token, and with a plan once the gateway is left out.
+    const FAKE_GATEWAY_CLAUDE: &str = r#"case "$1" in
+  --version) echo "2.1.330 (Claude Code)" ;;
+  --help) echo "  --settings <file-or-json>" ;;
+  auth) echo '{"loggedIn": true, "authMethod": "oauth_token"}' ;;
+  --settings) echo '{"loggedIn": true, "authMethod": "claude.ai"}' ;;
+esac"#;
+
+    #[test]
+    fn a_plan_behind_a_gateway_is_found_without_reading_settings() {
+        let bin_dir = tempfile::tempdir().unwrap();
+        let locator = Locator { path_var: Some(bin_dir.path().as_os_str().to_owned()), ..Locator::default() };
+        write_script(bin_dir.path(), "claude", FAKE_GATEWAY_CLAUDE);
+        let detection = detect::detect(LocalCli::ClaudeCode, &locator);
+        assert!(detection.plan_behind_gateway && detection.sign_in == SignInState::SignedIn);
+        // No plan behind it: nothing to offer.
+        write_script(bin_dir.path(), "claude", &FAKE_GATEWAY_CLAUDE.replace("claude.ai", "oauth_token"));
+        assert!(!detect::detect(LocalCli::ClaudeCode, &locator).plan_behind_gateway);
+        // The plan already answers: no gateway in the way.
+        write_script(bin_dir.path(), "claude", &FAKE_GATEWAY_CLAUDE.replace("oauth_token", "claude.ai"));
+        assert!(!detect::detect(LocalCli::ClaudeCode, &locator).plan_behind_gateway);
+    }
+
+    #[tokio::test]
+    async fn a_gateway_without_credit_points_to_the_plan_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let output = claude_failure("billing_error", "Credit balance is too low", true);
+        let binary = recording_cli(dir.path(), "claude", &output);
+        let detection = Detection { plan_behind_gateway: true, ..detection_with_flags(Some(binary), &[]) };
+        let model = LocalCliModel::new(LocalCli::ClaudeCode, Arc::new(detection));
+        let request = || ChatRequest::new("default", vec![Message::user("hi")]);
+        let error = collect_reply(&model, request()).await.unwrap_err();
+        let LlmError::Quota(message) = &error else { panic!("{error:?}") };
+        assert!(message.contains("Credit balance is too low"), "{message}");
+        // `errorHelp.ts` recognises this wording.
+        assert!(message.contains("turn on \"Use my Claude plan\" at Claude Code in Connections"), "{message}");
+        let error = collect_reply(&model.with_own_plan(true), request()).await.unwrap_err();
+        assert!(!error.to_string().contains("turn on"), "already on: {error}");
     }
 
     #[tokio::test]
@@ -678,10 +887,11 @@ esac"#;
     async fn the_connection_check_reports_success_and_missing_installs() {
         let dir = tempfile::tempdir().unwrap();
         let binary = recording_cli(dir.path(), "claude", CLAUDE_STREAM_SUCCESS);
-        let check = check_connection(LocalCli::ClaudeCode, Arc::new(detection_with_flags(Some(binary), &[]))).await;
+        let check =
+            check_connection(LocalCli::ClaudeCode, Arc::new(detection_with_flags(Some(binary), &[])), false).await;
         assert!(check.ok, "{check:?}");
         assert!(check.message.starts_with("Claude Code answered in"), "{}", check.message);
-        let missing = check_connection(LocalCli::Codex, Arc::new(Detection::default())).await;
+        let missing = check_connection(LocalCli::Codex, Arc::new(Detection::default()), false).await;
         assert_eq!(missing, LocalCliCheck { ok: false, message: "Codex is not installed on this computer".into() });
     }
 

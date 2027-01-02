@@ -30,7 +30,7 @@
 
 use std::path::Path;
 
-use super::super::adapter::{named_models, CallPlan, CliAdapter, CliInfo, InstructionsDelivery};
+use super::super::adapter::{named_models, CallOptions, CallPlan, CliAdapter, CliInfo, InstructionsDelivery};
 use super::super::command::explicit_model;
 use super::super::detect::Detection;
 use super::super::parse::CliOutputParser;
@@ -81,6 +81,7 @@ impl CliAdapter for QwenCodeAdapter {
         model: &str,
         _workdir: &Path,
         instructions_path: Option<&Path>,
+        _options: CallOptions,
     ) -> CallPlan {
         let mut args: Vec<String> =
             ["--output-format", "stream-json", "--approval-mode", "default", "--exclude-tools", EXCLUDED_TOOLS]

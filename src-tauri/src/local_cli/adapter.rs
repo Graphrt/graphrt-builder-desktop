@@ -16,6 +16,7 @@
 use std::path::Path;
 
 use super::detect::Detection;
+use super::images::PromptImage;
 use super::parse::CliOutputParser;
 use super::process::QuickOutput;
 use super::SignInState;
@@ -64,6 +65,15 @@ pub enum PromptDelivery {
     WorkdirRulesFile(&'static str),
 }
 
+/// What a call asks of the command line besides the model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CallOptions {
+    /// The prompt carries pictures (only for a CLI whose [`CliAdapter::reads_images`] is true).
+    pub has_images: bool,
+    /// Skip a gateway set in the CLI's own settings and use the signed-in plan.
+    pub uses_own_plan: bool,
+}
+
 /// What one call needs besides the binary: arguments, environment and working-folder files.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CallPlan {
@@ -106,6 +116,27 @@ pub trait CliAdapter: Send + Sync {
         true
     }
 
+    /// Arguments of a second sign-in check that leaves a gateway in the CLI's own settings
+    /// out, when the CLI can be asked that. Run only if the first check did not name a plan.
+    fn plan_sign_in_args(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+
+    /// Whether a status command's output names a signed-in plan (not a key or a gateway token).
+    fn is_plan_sign_in(&self, _output: &QuickOutput) -> bool {
+        false
+    }
+
+    /// Whether the CLI takes pictures without a tool or file access.
+    fn reads_images(&self) -> bool {
+        false
+    }
+
+    /// Stdin of a call with pictures: the prompt and the pictures in the CLI's own input format.
+    fn stdin_with_images(&self, prompt: &str, _images: &[PromptImage]) -> String {
+        prompt.to_owned()
+    }
+
     fn instructions_delivery(&self) -> InstructionsDelivery {
         InstructionsDelivery::InPrompt
     }
@@ -122,6 +153,7 @@ pub trait CliAdapter: Send + Sync {
         model: &str,
         workdir: &Path,
         instructions_path: Option<&Path>,
+        options: CallOptions,
     ) -> CallPlan;
 
     /// A fresh parser for one call's stdout.

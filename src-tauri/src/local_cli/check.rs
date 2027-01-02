@@ -22,12 +22,13 @@ pub struct LocalCliCheck {
 }
 
 /// Sends "Reply with the word OK." through `cli` and reports how it went.
-pub async fn check_connection(cli: LocalCli, detection: Arc<Detection>) -> LocalCliCheck {
+/// `uses_own_plan` as in [`super::uses_own_plan`], so the check asks the account a run would use.
+pub async fn check_connection(cli: LocalCli, detection: Arc<Detection>, uses_own_plan: bool) -> LocalCliCheck {
     let name = cli.display_name();
     if detection.binary.is_none() {
         return LocalCliCheck { ok: false, message: format!("{name} is not installed on this computer") };
     }
-    let model = LocalCliModel::new(cli, detection).with_timeout(CHECK_TIMEOUT);
+    let model = LocalCliModel::new(cli, detection).with_timeout(CHECK_TIMEOUT).with_own_plan(uses_own_plan);
     let request = ChatRequest::new(
         CLI_DEFAULT_MODEL,
         vec![
@@ -59,6 +60,7 @@ fn describe_check_error(error: &LlmError) -> String {
         | LlmError::Network(message)
         | LlmError::Decode(message)
         | LlmError::ContextLength(message)
+        | LlmError::Quota(message)
         | LlmError::RateLimit { message, .. }
         | LlmError::Server { message, .. } => message.clone(),
         other => other.to_string(),

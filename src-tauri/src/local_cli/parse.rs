@@ -130,7 +130,10 @@ pub fn classify_failure(cli: LocalCli, raw_message: &str) -> LlmError {
         "session has ended",
         "401",
     ]) {
-        return LlmError::Auth(format!("{name} is not signed in on this computer: {} ({detail})", cli.sign_in_hint()));
+        return not_signed_in(cli, raw_message);
+    }
+    if has_any(&["credit balance", "billing_error"]) {
+        return no_credit(cli, raw_message);
     }
     if has_any(&[
         "rate limit",
@@ -141,11 +144,12 @@ pub fn classify_failure(cli: LocalCli, raw_message: &str) -> LlmError {
         "quota",
         "out of credits",
         "hit your limit",
+        "session limit",
+        "weekly limit",
+        "spend limit",
+        "usage credits",
     ]) {
-        return LlmError::RateLimit {
-            message: format!("{name} reached a limit of your {} plan ({detail})", cli.plan_name()),
-            retry_after_ms: None,
-        };
+        return limit_reached(cli, raw_message);
     }
     if lowered.contains("model")
         && has_any(&["not found", "not exist", "invalid", "not supported", "unknown", "not available"])
@@ -156,6 +160,39 @@ pub fn classify_failure(cli: LocalCli, raw_message: &str) -> LlmError {
         return LlmError::Config(format!("this {name} version is too old for graphrt: update it ({detail})"));
     }
     LlmError::BadRequest(format!("{name} failed: {detail}"))
+}
+
+/// The CLI has no valid sign-in on this computer. The app's error help (`errorHelp.ts`) knows the
+/// wording of this and the next two messages.
+pub fn not_signed_in(cli: LocalCli, detail: &str) -> LlmError {
+    LlmError::Auth(format!(
+        "{} is not signed in on this computer: {} ({})",
+        cli.display_name(),
+        cli.sign_in_hint(),
+        short_detail(detail)
+    ))
+}
+
+/// A limit of the person's plan is reached.
+pub fn limit_reached(cli: LocalCli, detail: &str) -> LlmError {
+    LlmError::RateLimit {
+        message: format!(
+            "{} reached a limit of your {} plan ({})",
+            cli.display_name(),
+            cli.plan_name(),
+            short_detail(detail)
+        ),
+        retry_after_ms: None,
+    }
+}
+
+/// The account the CLI's calls are billed to has no credit left (an API key or a gateway, not a plan).
+pub fn no_credit(cli: LocalCli, detail: &str) -> LlmError {
+    LlmError::Quota(format!(
+        "the account {} is set to use has no credit left ({})",
+        cli.display_name(),
+        short_detail(detail)
+    ))
 }
 
 /// One scrubbed line of at most [`MAX_ERROR_CHARS`].

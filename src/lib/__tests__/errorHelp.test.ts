@@ -36,6 +36,18 @@ describe('explainErrorKind', () => {
     expect(help?.headline).toBe(dictionaries.en.errorHelp.families[family].headline)
   })
 
+  it.each<[string, string, ErrorFamily, string | null]>([
+    ['model_config', "configuration error: Claude Code can't read this picture: its type is `image/tiff`. Use JPEG, PNG, GIF or WebP", 'pictureRefused', null],
+    ['invalid_input', 'image `floor.heic` was refused: not an image', 'pictureRefused', null],
+    ['model_rate_limit', "rate limited: Claude Code reached a limit of your Claude plan (You've hit your session limit)", 'planLimit', 'connections'],
+    ['model_auth', 'authentication failed: Claude Code is not signed in on this computer: open Terminal', 'toolSignedOut', null],
+    ['model_quota', 'quota exhausted: no credit left (x). turn on "Use my Claude plan" at Claude Code in Connections', 'gatewayCredit', 'connections'],
+    ['model_rate_limit', 'rate limited: slow down', 'rateLimited', null],
+    ['model_auth', 'authentication failed: invalid x-api-key', 'modelSignInRejected', 'connections'],
+  ])('reads the cause of %s from its message', (kind, message, family, remedy) => {
+    expect(explainErrorKind(kind, message)).toMatchObject({ family, remedy })
+  })
+
   it('knows nothing of a kind it was not told about, or of no kind', () => {
     expect(explainErrorKind('something_new')).toBeNull()
     expect(explainErrorKind('')).toBeNull()

@@ -308,6 +308,28 @@ describe('ConnectionsPage local CLI models', () => {
     expect(await sampleCredentialsBackend.getDefaultModel()).toEqual({ provider: 'openai', name: 'gpt-5.4-mini' })
   })
 
+  it('offers the Claude plan only when Claude Code is set to a gateway, off until it is turned on', async () => {
+    const readStatuses = sampleCredentialsBackend.listProviderStatuses
+    vi.spyOn(sampleCredentialsBackend, 'listProviderStatuses').mockImplementation(async (refresh) =>
+      (await readStatuses(refresh)).map((status) =>
+        status.provider === 'claude-code-cli' && status.localCli ? { ...status, localCli: { ...status.localCli, planBehindGateway: true } } : status,
+      ),
+    )
+    renderConnectionsPage()
+    const planSwitch = await screen.findByRole('switch', { name: 'Use my Claude plan, not the gateway set in Claude Code' })
+    expect(planSwitch).not.toBeChecked()
+    expect(screen.getByText(/calls and costs go there now, not to your Claude plan/)).toBeInTheDocument()
+    fireEvent.click(planSwitch)
+    await waitFor(() => expect(screen.getByRole('switch', { name: /Use my Claude plan/ })).toBeChecked())
+    expect(screen.getByText(/count against your Claude plan\. Claude Code’s own settings stay/)).toBeInTheDocument()
+  })
+
+  it('shows no account choice without a gateway', async () => {
+    renderConnectionsPage()
+    await screen.findByRole('button', { name: 'Turn on Claude Code' })
+    expect(screen.queryByRole('switch', { name: /Use my Claude plan/ })).not.toBeInTheDocument()
+  })
+
   it('looks for the CLIs again on Detect again', async () => {
     const listProviderStatusesSpy = vi.spyOn(sampleCredentialsBackend, 'listProviderStatuses')
     renderConnectionsPage()

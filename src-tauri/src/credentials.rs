@@ -1108,7 +1108,8 @@ pub(crate) fn add_local_cli_models(
     for cli in LocalCli::ALL.into_iter().filter(|cli| local_cli::is_enabled(*cli, db)) {
         let detection = detect(cli);
         if detection.binary.is_some() {
-            registry.add(cli.provider_name(), Arc::new(local_cli::LocalCliModel::new(cli, detection)));
+            let model = local_cli::LocalCliModel::new(cli, detection).with_own_plan(local_cli::uses_own_plan(cli, db));
+            registry.add(cli.provider_name(), Arc::new(model));
         }
     }
 }
@@ -1275,6 +1276,28 @@ pub fn set_local_cli_enabled(
         db.set_setting(SETTING_DEFAULT_PROVIDER, "")?;
         db.set_setting(SETTING_DEFAULT_MODEL, "")?;
     }
+    provider_status(store, db, provider)
+}
+
+/// Chooses between the signed-in plan (`true`) and the gateway of the CLI's own settings
+/// (`false`, the default) for the calls graphrt starts. The CLI's settings file is not touched.
+///
+/// # Errors
+/// `InvalidInput` for a provider other than Claude Code; settings failures.
+pub fn set_local_cli_uses_own_plan(
+    store: &CredentialStore,
+    db: &Database,
+    provider: ModelProvider,
+    uses_own_plan: bool,
+) -> AppResult<ProviderStatus> {
+    if provider.local_cli() != Some(LocalCli::ClaudeCode) {
+        return Err(AppError::InvalidInput(format!("{} has no gateway setting", provider.registry_name())));
+    }
+    db.set_setting(local_cli::CLAUDE_USE_PLAN_SETTING, if uses_own_plan { "true" } else { "false" })?;
+    provider_status(store, db, provider)
+}
+
+fn provider_status(store: &CredentialStore, db: &Database, provider: ModelProvider) -> AppResult<ProviderStatus> {
     store
         .provider_statuses(db)?
         .into_iter()

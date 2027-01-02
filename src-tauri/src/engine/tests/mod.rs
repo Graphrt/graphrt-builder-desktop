@@ -14,6 +14,7 @@ mod heal;
 mod imported_project_documents;
 mod live_azure_openai;
 mod live_bedrock;
+mod live_claude_code;
 // Runs a stand-in local-file plugin with `python3` (Linux and macOS runners have it).
 #[cfg(unix)]
 mod local_file_plugins;

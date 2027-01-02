@@ -1,8 +1,8 @@
 //! What a step asks of its model that a local CLI cannot do, found before a run.
 //!
 //! The CLIs answer plain text (structured output and "Extract parameters" work through
-//! JSON replies), but they cannot call graphrt tools for a "Run an agent" step, and
-//! graphrt does not hand them images.
+//! JSON replies), but they cannot call graphrt tools for a "Run an agent" step. Only Claude
+//! Code takes images (see `images`).
 
 use serde_json::{Map, Value};
 
@@ -34,7 +34,7 @@ pub fn capability_gap(kind: &str, config: &Map<String, Value>) -> Option<Capabil
     if kind == "agent" && has_tools(config) {
         return Some(CapabilityGap { cli, reason: "can't call tools" });
     }
-    if reads_images(config) {
+    if reads_images(config) && !cli.reads_images() {
         return Some(CapabilityGap { cli, reason: "can't read images" });
     }
     None

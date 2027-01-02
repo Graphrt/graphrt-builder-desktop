@@ -35,7 +35,7 @@ use std::path::Path;
 use graphrt_llm::{ChatDelta, FinishReason, LlmError};
 use serde_json::Value as Json;
 
-use super::super::adapter::{named_models, CallPlan, CliAdapter, CliInfo, PromptDelivery};
+use super::super::adapter::{named_models, CallOptions, CallPlan, CliAdapter, CliInfo, PromptDelivery};
 use super::super::command::explicit_model;
 use super::super::detect::Detection;
 use super::super::parse::{
@@ -109,6 +109,7 @@ impl CliAdapter for CursorAdapter {
         model: &str,
         workdir: &Path,
         _instructions_path: Option<&Path>,
+        _options: CallOptions,
     ) -> CallPlan {
         let mut args: Vec<String> = ["-p", "--output-format", "stream-json"].map(str::to_owned).to_vec();
         for (flag, value) in OPTIONAL_FLAGS.iter().filter(|(flag, _)| detection.supports(flag)) {
