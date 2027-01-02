@@ -1,7 +1,8 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import * as lifecycle from '@/api/modelLifecycle'
+import type { Agent } from '@/api/types'
 import type { AgentClosingModels, ClosingModel, SettingChange } from '@/api/modelLifecycle'
 import { readStoredAgent, resetSampleAgentStore } from '@/api/sampleBackend/sampleAgentStore'
 import { setHostKindForTests } from '@/host'
@@ -208,6 +209,49 @@ describe('the note of an agent on a closing model', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     fireEvent.click(screen.getByRole('button', { name: 'Switch to the suggested models' }))
     expect(within(await screen.findByRole('dialog')).queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps the note, its button and the open question while newer versions of the agent are read', async () => {
+    const agent = readStoredAgent('maps-leads')
+    let answerLatestRead: (closing: AgentClosingModels) => void = () => undefined
+    vi.spyOn(lifecycle, 'listClosingModels')
+      .mockResolvedValueOnce(answer())
+      .mockImplementation(() => new Promise((resolve) => (answerLatestRead = resolve)))
+    const noticeOf = (shownAgent: Agent) => (
+      <MemoryRouter>
+        <AgentClosingModelsNotice agent={shownAgent} isOnline={false} />
+      </MemoryRouter>
+    )
+    const { rerender } = render(noticeOf(agent))
+    const switchButton = await screen.findByRole('button', { name: 'Switch to the suggested models' })
+
+    // A change in the chat saves a new version just before the click: the click still counts.
+    rerender(noticeOf({ ...agent, currentVersion: agent.currentVersion + 1 }))
+    fireEvent.click(switchButton)
+    const question = screen.getByRole('dialog')
+
+    // Another version is saved while the question is open: it stays open.
+    rerender(noticeOf({ ...agent, currentVersion: agent.currentVersion + 2 }))
+    expect(screen.getByRole('dialog')).toBe(question)
+
+    // The answer for the new version counts: it no longer names a closing model.
+    await act(async () => answerLatestRead(answer({ models: [] })))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByText(/OpenAI shut down gpt-4o-mini/)).not.toBeInTheDocument()
+  })
+
+  it('never shows the models of another agent while that agent is read', async () => {
+    const agent = readStoredAgent('maps-leads')
+    vi.spyOn(lifecycle, 'listClosingModels').mockResolvedValueOnce(answer()).mockReturnValue(new Promise(() => undefined))
+    const noticeOf = (shownAgent: Agent) => (
+      <MemoryRouter>
+        <AgentClosingModelsNotice agent={shownAgent} isOnline={false} />
+      </MemoryRouter>
+    )
+    const { rerender } = render(noticeOf(agent))
+    await screen.findByText(/OpenAI shut down gpt-4o-mini/)
+    rerender(noticeOf({ ...agent, id: 'another-agent' }))
+    expect(screen.queryByText(/OpenAI shut down gpt-4o-mini/)).not.toBeInTheDocument()
   })
 
   it('stays while the version online still uses a listed model, after the current one was switched', async () => {

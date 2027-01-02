@@ -21,6 +21,7 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 ### Fixed
 
 - **A reached Claude limit is never taken for an answer.** The newer wordings (session, weekly and spend limit) are recognised as a limit of your plan, and a limit, sign-in or credit failure fails the step even when Claude Code's last message calls it a success. The error says in your language that the plan's limit is reached, the tool is not signed in, the gateway has no credit left, or the picture cannot be used.
+- **The note about a model being shut down no longer blinks away.** Each time a change in the chat saved a new version, the note on **Steps** went away while that version was read, and with it its open question or a click on **Switch to the suggested models**. It now stays until the new version is read.
 
 ## [0.4.16] - 2026-12-30
 

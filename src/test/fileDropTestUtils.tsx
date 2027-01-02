@@ -1,4 +1,4 @@
-import { act, fireEvent } from '@testing-library/react'
+import { act, fireEvent, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { FileDropRouterContext } from '@/components/fileDrop'
 import { createFileDropRouter, type DropPoint, type WindowDragDropEvent } from '@/lib/fileDropRouter'
@@ -15,12 +15,18 @@ export function createFakeWindowDragDrop() {
       listener = null
     }
   })
-  const emit = (event: WindowDragDropEvent) => act(() => listener?.(event))
+  const emit = (event: WindowDragDropEvent) => {
+    // A drop nobody hears would only show up later as a file that never appears.
+    if (!listener) throw new Error('No drop zone listens to the window yet: await waitUntilListening() before the first drag or drop')
+    const hear = listener
+    act(() => hear(event))
+  }
 
   return {
     router,
     emit,
-    isListening: () => listener !== null,
+    /** A zone registers in an effect, which can run after the zone is already on screen: await this before the first drag or drop. */
+    waitUntilListening: () => waitFor(() => expect(listener).not.toBeNull()),
     Provider: ({ children }: { children: ReactNode }) => <FileDropRouterContext.Provider value={router}>{children}</FileDropRouterContext.Provider>,
     dragOver: (paths: string[], position: DropPoint) => {
       emit({ type: 'enter', paths, position })

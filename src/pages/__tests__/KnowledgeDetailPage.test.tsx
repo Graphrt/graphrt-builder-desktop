@@ -74,6 +74,7 @@ describe('KnowledgeDetailPage', () => {
     const zoneBox = { left: 30, top: 400, width: 600, height: 120 }
     placeElement(dropZone, zoneBox)
 
+    await fakeWindow.waitUntilListening()
     fakeWindow.drop(['/Users/me/Menu December.pdf', '/Users/me/Office', '/Users/me/setup.exe'], centerOf(zoneBox))
     expect(await within(table).findByText('Menu December.pdf')).toBeInTheDocument()
     expect(addSourceSpy).toHaveBeenCalledWith('menu-and-prices', 'file', '/Users/me/Menu December.pdf')

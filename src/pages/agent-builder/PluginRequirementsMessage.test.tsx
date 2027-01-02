@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { resetSampleAgents } from '@/api/sampleBackend/agents'
 import {
   emitSampleBrowserRuntimeEvent,
@@ -158,7 +158,7 @@ describe('plugin setup message in the build chat', () => {
 
     fireEvent.click(within(card).getByRole('button', { name: 'Install & trust WhatsApp Web' }))
     const linkPanel = await within(card).findByRole('region', { name: 'Link WhatsApp' })
-    expect(await within(linkPanel).findByRole('status')).toHaveTextContent('WhatsApp: Not linked')
+    await waitFor(() => expect(within(linkPanel).getByRole('status')).toHaveTextContent('WhatsApp: Not linked'))
     expect(linkPanel).toHaveTextContent('On your phone: WhatsApp → Settings → Linked devices → Link a device')
 
     fireEvent.click(within(linkPanel).getByRole('button', { name: 'Link WhatsApp (scan QR code)' }))

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom'
 import { BackendError } from '@/api/client'
 import { resetSamplePlugins, samplePluginsBackend, setSampleBrowserRuntimeStatus } from '@/api/sampleBackend/plugins'
@@ -146,7 +146,7 @@ describe('ConnectWhatsAppPage', () => {
       const linkPanel = await screen.findByRole('region', { name: 'Link WhatsApp' })
       expect(linkPanel).toHaveTextContent('A window with a QR code opens. On your phone: WhatsApp → Settings → Linked devices → Link a device')
       // The link status is checked as soon as the panel shows.
-      expect(await within(linkPanel).findByRole('status')).toHaveTextContent('WhatsApp: Not linked')
+      await waitFor(() => expect(within(linkPanel).getByRole('status')).toHaveTextContent('WhatsApp: Not linked'))
       expect(runActionSpy).toHaveBeenCalledWith('whatsapp-web', 'whatsapp-web.get_status', {})
 
       fireEvent.click(within(linkPanel).getByRole('button', { name: 'Link WhatsApp (scan QR code)' }))
@@ -154,7 +154,7 @@ describe('ConnectWhatsAppPage', () => {
       expect(runActionSpy).toHaveBeenCalledWith('whatsapp-web', 'whatsapp-web.login', { timeout_seconds: 180 })
 
       fireEvent.click(within(linkPanel).getByRole('button', { name: 'Refresh status' }))
-      expect(await within(linkPanel).findByRole('status')).toHaveTextContent('WhatsApp: Linked · 0 sent today')
+      await waitFor(() => expect(within(linkPanel).getByRole('status')).toHaveTextContent('WhatsApp: Linked · 0 sent today'))
     })
 
     it('skips the browser runtime step when it is installed already, and shows a failed login', async () => {

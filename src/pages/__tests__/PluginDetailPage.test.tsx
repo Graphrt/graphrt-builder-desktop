@@ -157,7 +157,8 @@ describe('PluginDetailPage', () => {
 
     fireEvent.click(within(setUp).getByRole('checkbox', { name: 'Trust WhatsApp Web' }))
     const linkPanel = await within(getSection('Set up')).findByRole('region', { name: 'Link WhatsApp' })
-    expect(await within(linkPanel).findByRole('status')).toHaveTextContent('WhatsApp: Not linked')
+    // The panel first says "Checking…", and its button works once the check is done.
+    await waitFor(() => expect(within(linkPanel).getByRole('status')).toHaveTextContent('WhatsApp: Not linked'))
     fireEvent.click(within(linkPanel).getByRole('button', { name: 'Link WhatsApp (scan QR code)' }))
     expect(await within(linkPanel).findByText('Linked')).toBeInTheDocument()
   })
