@@ -9,6 +9,10 @@ are pull requests in this repository; `graphrt#N` points to the Graphrt runtime.
 
 ## [Unreleased]
 
+### Security
+
+- **D-Bus library updated.** zbus, which the app uses on Linux for notifications and the check for an already running copy, had a flaw that could stop it from answering calls (RUSTSEC-2026-0752, published 31 December 2026). The app now uses zbus 5.19.3 and 6.12.0, which fix it.
+
 ### Added
 
 - **Claude Code reads pictures.** An **Ask a model** step with images turned on can now use Claude Code on this computer, also with structured output. The pictures go to Claude Code inside the prompt: it still gets no tool, no file and no command. It takes JPEG, PNG, GIF and WebP, about 6.8 MB per call, and needs a Claude Code version with `--input-format`. The other AI tools on this computer still refuse images.
