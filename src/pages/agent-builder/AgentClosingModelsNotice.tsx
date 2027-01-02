@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { isBackendErrorWithCode } from '@/api/client'
 import { listClosingModels, replaceClosingModels, type AgentClosingModels, type ClosingModel, type ClosingStep, type SettingChange } from '@/api/modelLifecycle'
@@ -117,6 +117,24 @@ export function describeSettingChanges(changes: SettingChange[]): string[] {
   return [...new Set(kept.map(describeSettingChange))]
 }
 
+/**
+ * The closing models of the agent, read again for each version. While a newer version is read, the last answer
+ * for this agent stays: the note must not vanish with its open question, or a click on its button, each time a
+ * change in the chat saves a version. After a switch (`hasSwitched`) that answer is out of date, so it is not kept.
+ */
+function useClosingModels(agent: Agent, hasSwitched: boolean) {
+  const { data, reload } = useAsyncData(
+    async () => ({ agentId: agent.id, closing: await listClosingModels(agent.id) }),
+    [agent.id, agent.currentVersion],
+  )
+  const lastAnswerRef = useRef(data)
+  useEffect(() => {
+    if (data) lastAnswerRef.current = data
+  }, [data])
+  const answer = data ?? (hasSwitched ? null : lastAnswerRef.current)
+  return { closing: answer?.agentId === agent.id ? answer.closing : null, reload }
+}
+
 interface AgentClosingModelsNoticeProps {
   agent: Agent
   /** The agent runs online too: its online copy needs an update after the switch. */
@@ -168,7 +186,6 @@ function OnlineNext({ agent, onlineHasChanges, isSwitched }: { agent: Agent; onl
  * such a model. Nothing when none of them does.
  */
 export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = false, onlineVersion = null, onSwitched }: AgentClosingModelsNoticeProps) {
-  const closingState = useAsyncData(() => listClosingModels(agent.id), [agent.id, agent.currentVersion])
   // The version online can still name a listed model after the current one was switched.
   const otherOnlineVersion = isOnline && onlineVersion !== null && onlineVersion !== agent.currentVersion ? onlineVersion : null
   const onlineState = useAsyncData(
@@ -180,8 +197,9 @@ export function AgentClosingModelsNotice({ agent, isOnline, onlineHasChanges = f
   const [isSwitching, setIsSwitching] = useState(false)
   const [switchError, setSwitchError] = useState<string | null>(null)
   const [hasSwitched, setHasSwitched] = useState(false)
+  const closingState = useClosingModels(agent, hasSwitched)
   const t = messages().modelClosing
-  const closing: AgentClosingModels = closingState.data ?? { models: [], settingChanges: [], projectWorkflows: [] }
+  const closing: AgentClosingModels = closingState.closing ?? { models: [], settingChanges: [], projectWorkflows: [] }
   const { models, projectWorkflows } = closing
   const helpers = closing.helpers ?? []
   const onlineModels = onlineState.data?.models ?? []

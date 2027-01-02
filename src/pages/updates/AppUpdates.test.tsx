@@ -327,7 +327,8 @@ describe('Background checks and notifications', () => {
     fakeNow += 45 * 60 * 1000
     fireEvent.focus(window)
     expect(await screen.findByRole('region', { name: 'Update ready' })).toHaveTextContent('graphrt 0.2.0 is ready')
-    expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledWith('0.2.0', 'ready')
+    // The notice is sent by an effect that can run after the toast is on screen.
+    await waitFor(() => expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledWith('0.2.0', 'ready'))
     expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledTimes(1)
   })
 
@@ -336,7 +337,8 @@ describe('Background checks and notifications', () => {
     mockedUpdates.checkForUpdate.mockResolvedValue(newerVersion)
     const firstApp = renderApp(routePaths.home)
     await screen.findByRole('region', { name: 'Update available' })
-    expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledWith('0.2.0', 'available')
+    // The notice is sent by an effect that can run after the toast is on screen.
+    await waitFor(() => expect(mockedUpdates.notifyAppUpdate).toHaveBeenCalledWith('0.2.0', 'available'))
     expect(mockedUpdates.downloadUpdate).not.toHaveBeenCalled()
     firstApp.unmount()
     renderApp(routePaths.home)

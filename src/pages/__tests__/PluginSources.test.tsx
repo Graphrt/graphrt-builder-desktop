@@ -132,6 +132,7 @@ describe('plugin sources', () => {
     const zoneBox = { left: 20, top: 300, width: 600, height: 140 }
     placeElement(dropZone, zoneBox)
 
+    await fakeWindow.waitUntilListening()
     fakeWindow.drop(['/Users/you/Downloads/plugin.zip'], centerOf(zoneBox))
     expect(dropZone).toHaveTextContent('plugin.zip is not a folder or a .tar.gz or .tgz file')
     fakeWindow.drop(['/Users/you/code/my-local-plugin'], { x: 5, y: 5 })
